@@ -1,0 +1,6 @@
+# Text files are stored and checked out with LF so the hook script runs
+# everywhere and diffs stay quiet across Windows and Linux.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

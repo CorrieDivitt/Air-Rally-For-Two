@@ -1,0 +1,21 @@
+# Everything imported from the disc or generated from it stays under build/.
+/build/
+# Local research scratch scripts.
+/research/
+
+*.iso
+*.rvz
+*.wbfs
+*.wia
+*.gcz
+*.ciso
+*.dol
+*.brsar
+*.szs
+*.brcad
+*.tpl
+*.wav
+
+__pycache__/
+*.pyc
+*.log

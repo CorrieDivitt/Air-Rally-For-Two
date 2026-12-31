@@ -1,0 +1,38 @@
+AIR RALLY FOR TWO
+
+You need: a Windows 10 or 11 PC (64 bit) and your own disc image of
+Rhythm Heaven Fever, USA version (ISO, RVZ or WBFS).
+
+START
+1. Right-click the zip file and choose "Extract All". Do not start the game
+   from inside the zip.
+2. Open the folder "Air Rally" and start "Air Rally".
+   Windows may say it does not know the program, because it is a hobby
+   project without a paid signature. "More info" then shows a button to
+   run it. Only do that if you got the file from someone you trust.
+3. Choose your disc image. The game reads it once, which takes a minute or two.
+   Your disc image is not changed.
+4. If Windows asks whether the game may use the network, allow it.
+
+PLAY ONLINE
+Online Play, then Join With A Code, and type the code your friend gives you.
+Or choose Host A Game and give your friend the code you see.
+The code contains your internet address in disguise: give it only to people
+you know.
+If the game shows you a code to send back, send it to your friend.
+
+KEYS
+A: Z, Space or ,      B: X or .      ESC: back
+In competitive mode A hits fast and B hits slow.
+On a gamepad: A is the bottom button, B the right or left one.
+T: chat    V: hold to talk    F2: mute yourself    F3: mute your friend
+Voice is off until you turn it on in the lobby.
+
+IF SOMETHING GOES WRONG
+Send your friend the files network-log.txt and setup-log.txt from this folder.
+
+REMOVE IT
+Delete the folder. Nothing is installed anywhere else.
+
+Please do not pass on the folder "import": it holds pictures and music from
+your disc. Pass on the original zip instead.
