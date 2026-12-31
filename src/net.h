@@ -24,7 +24,7 @@ class Link {
 public:
     static constexpr uint16_t kPort = 47810;
 
-    struct Setup { Mode mode = Mode::Versus; bool easy = false; int missLimit = 0; bool rising = false; int hostSide = 0; bool punishing = false; bool sabotage = false; bool operator==(const Setup&) const = default; };   // hostSide: 0 = the host plays on the left
+    struct Setup { Mode mode = Mode::Versus; bool easy = false; int missLimit = 0; bool rising = false; int hostSide = 0; bool punishing = false; bool sabotage = false; bool twin = false; bool operator==(const Setup&) const = default; };   // hostSide: 0 = the host plays on the left
     struct Round { uint32_t number = 0; uint64_t startAt = 0; Setup setup; int firstServer = 1; };  // startAt: this PC's clock
     struct PeerTick { double tick; uint64_t at; };
 
@@ -64,6 +64,7 @@ public:
     bool peerLeftRound() const { return round_.number && peerLeft_ == round_.number; }
 
     void setReady() { ready_ = round_.number + 1; }
+    void notReady() { ready_ = 0; }
     bool ready() const { return ready_ == round_.number + 1; }
     bool peerReady() const { return peerReady_ == round_.number + 1 && peerRevision_ == revision_; }
     void startRound(uint64_t startAt, int firstServer);   // host only
@@ -77,7 +78,8 @@ public:
     bool allHeard() const { return heardByThem_ == said_.size(); }
 
     // Own voices: a block from packClips, sent piece by piece until the other side has all of it. Theirs stay in memory.
-    void offerClips(std::vector<uint8_t> block) { if (block.size() <= kMostClipBlock) clips_ = std::move(block); }
+    // Another block, also an empty one, takes the place of the one before.
+    void offerClips(std::vector<uint8_t> block);
     void holdClips(bool hold) { holdClips_ = hold; }      // not during a match
     const ClipSet* theirClips() const { return theirs_.clips(); }   // only once all of them are here
     bool clipsDelivered() const { return clipAcked_ >= clipPieces(clips_.size()); }
@@ -124,6 +126,7 @@ private:
     std::vector<uint8_t> clips_;
     ClipReceiver theirs_;
     uint16_t clipAcked_ = 0, clipNext_ = 0;
+    uint8_t clipSet_ = 0, theirClipSet_ = 0;              // counts the blocks offered, so that pieces of an old one are known
     uint64_t clipSent_ = 0;
     bool holdClips_ = false;
     uint32_t heardByThem_ = 0, heard_ = 0;

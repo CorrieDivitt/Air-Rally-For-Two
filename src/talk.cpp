@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "talk.h"
+#include "devices.h"
 
 #include <algorithm>
 
 static const SDL_AudioSpec kVoiceSpec{SDL_AUDIO_S16, 1, kVoiceRate};
 
-bool Talk::openMic() {
+bool Talk::openMic(int id) {
     if (mic_) return true;
-    mic_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &kVoiceSpec, nullptr, nullptr);
+    mic_ = SDL_OpenAudioDeviceStream(findMicrophone(id), &kVoiceSpec, nullptr, nullptr);
     if (mic_) SDL_ResumeAudioStreamDevice(mic_);
     gate_ = {};
     before_.clear();

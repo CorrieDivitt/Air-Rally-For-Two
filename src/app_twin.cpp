@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TRIAL: a match with two shuttles (twin.h): the parts of Game that differ from app_match.cpp.
+// A match with two shuttles (twin.h): the parts of Game that differ from app_match.cpp.
 #include "app.h"
 
 namespace {
@@ -31,8 +31,7 @@ void Game::beginTwin(const Play& p, bool withSound) {
     tick_ = kStart;
     nextTick_ = song_.musicStart;
     if (withSound) {
-        const char* base = SDL_GetBasePath();
-        sound_.setSpeed(speed, text("%smusic_%d.wav", base ? base : "", static_cast<int>(std::lround(speed * 100))));
+        sound_.setSpeed(speed, options_.data + text("/music_%d.wav", static_cast<int>(std::lround(speed * 100))));
         sound_.start(kStart);
     }
     writing_ = false;
@@ -40,6 +39,7 @@ void Game::beginTwin(const Play& p, bool withSound) {
 }
 
 void Game::flushTwin() {
+    for (const Outcome& o : twin_->takeOutcomes()) if (link_) link_->send(o, SDL_GetTicksNS());
     for (const SoundRequest& s : twin_->takeSounds()) {
         sound_.play(s);
         if (options_.sounds) std::printf("beat %.2f: sound %d for beat %.2f\n", tick_ / 48, s.sound, s.tick / 48);
@@ -53,12 +53,15 @@ void Game::flushTwin() {
 void Game::stepTwin(double tick, double seconds) {
     tick_ = std::max(tick_, tick);
     metronome();
-    for (TwinCpu& c : twinCpu_) c.update(*twin_, tick_, song_.endTick);
+    if (!link_) for (TwinCpu& c : twinCpu_) c.update(*twin_, tick_, song_.endTick);
     twin_->grace = 3 + std::max(0.0, offsetTicks(tick_));
     twin_->update(tick_);
     flushTwin();
     scene_.update(shown(tick_), seconds * match_->speed(), *match_);
-    if (twin_->finished() && state_ == Playing) state_ = Results;
+    if (twin_->finished() && state_ == Playing) {
+        state_ = Results;
+        if (link_) endNetRound();
+    }
 }
 
 void Game::reportTwin() const {
@@ -87,16 +90,19 @@ void Game::twinScreen() {
                   note_[i].judge == Judge::Perfect ? kYellow : note_[i].judge == Judge::Good ? kGreen : kRed);
         label(i ? 405.0f : -405.0f, -205, 1.8f, text("%s MISSES: %d", name(i), twin_->misses(i)), twin_->misses(i) ? kRed : kWhite, i ? 1 : -1);
     }
+    if (link_ && room_) voiceSigns(-405, 405, 221);
     const auto player = [this](int who) -> std::string {
-        return me_ < 0 ? text("PLAYER %d", who + 1) : who == me_ ? "YOU" : "CPU";
+        return me_ < 0 ? text("PLAYER %d", who + 1) : who == me_ ? "YOU" : link_ ? "RIVAL" : "CPU";
     };
     if (state_ == Results) {
         panel(-230, -110, 460, 200, 215);
         const int w = twin_->winner();
-        label(0, -65, 4, w < 0 ? "DRAW!" : me_ < 0 ? text("PLAYER %d WINS!", w + 1) : w == me_ ? "YOU WIN!" : "CPU WINS!", kYellow);
+        label(0, -65, 4, w < 0 ? "DRAW!" : me_ < 0 ? text("PLAYER %d WINS!", w + 1) : w == me_ ? "YOU WIN!" : link_ ? "RIVAL WINS!" : "CPU WINS!", kYellow);
         label(0, -10, 1.4f, text("Misses: %s %d, %s %d", player(0).c_str(), twin_->misses(0), player(1).c_str(), twin_->misses(1)), kWhite);
-        label(0, 20, 1.4f, text("TWO SHUTTLES (TRIAL) at %.0f%%: %d hits", match_->speed() * 100, twin_->totalHits()), kGrey);
-        label(0, 65, 1.2f, "ENTER: PLAY AGAIN    ESC: MENU", kWhite);
+        label(0, 20, 1.4f, link_ ? text("TWO SHUTTLES: %d hits", twin_->totalHits()) : text("TWO SHUTTLES at %.0f%%: %d hits", match_->speed() * 100, twin_->totalHits()), kGrey);
+        if (link_) label(0, 42, 1.1f, text("Their shots came %.0f ms after the hit (at most %.0f)", net_.count ? net_.sum / net_.count : 0.0, net_.worst), kGrey);
+        if (unread_) label(0, 80, 1.2f, unread_ == 1 ? "NEW MESSAGE IN THE LOBBY" : text("%d NEW MESSAGES IN THE LOBBY", unread_), kYellow);
+        label(0, 65, 1.2f, link_ && link_->ready() ? "WAITING FOR THE OTHER PLAYER    ESC: LOBBY" : link_ ? "ENTER: PLAY AGAIN    ESC: LOBBY" : "ENTER: PLAY AGAIN    ESC: MENU", kWhite);
         return;
     }
     for (int i = 0; i < 2; ++i) {
@@ -118,6 +124,6 @@ void Game::twinScreen() {
     const bool one = twin_->ball(0).alive != twin_->ball(1).alive;
     const int missing = twin_->ball(0).alive ? 1 : 0;
     if (one && twin_->run() < Twin::kJoinAfter)
-        label(0, 196, 1.3f, text("%s JOINS AFTER %d MORE GOOD HITS", kShuttleName[missing], Twin::kJoinAfter - twin_->run()), kShuttleColour[missing]);
+        label(0, 196, 1.3f, text("%s JOINS AFTER %d MORE GOOD HITS", kShuttleName[missing], std::max(1, Twin::kJoinAfter - twin_->run())), kShuttleColour[missing]);
     label(0, 214, 1.0f, "A = FAST (1 beat)     B = SLOW (2 beats)", kWhite);
 }

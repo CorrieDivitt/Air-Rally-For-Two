@@ -2,6 +2,8 @@
 // Settings, controls, the main loop, and the command line.
 #define SDL_MAIN_HANDLED
 #include "app.h"
+#include "devices.h"
+#include "pictures.h"
 
 #include <SDL3/SDL_main.h>
 
@@ -13,7 +15,7 @@
 
 void Game::render() {
     scene_.draw(state_ == Playing ? veil() : Veil{});
-    if (state_ == Menu) menu();
+    if (menuOpen()) menu();
     else if (state_ == Lobby) lobby();
     else if (twin_) twinScreen();
     else {
@@ -28,21 +30,20 @@ std::string Game::hideText() const {
 }
 
 void Game::choose(int delta) {
-    if (inOnlineLobby()) {
+    if (inLobby()) {
         const auto items = lobbyItems();
         const int n = static_cast<int>(items.size());
         do lobbyChoice_ = (lobbyChoice_ + delta + n) % n; while (!items[lobbyChoice_].act);
         lobbyNotice_.clear();
         return;
     }
-    if (link_ && !online_ && state_ != Playing) changeHide(delta);
-    if (state_ != Menu) return;
+    if (!menuOpen()) return;
     const int n = static_cast<int>(menuItems().size());
-    if (page_ == Voices) {   // up and down move by a row of the three buttons
-        constexpr int grid = 3 * kClips;
-        int& c = choice_[Voices];
-        if (c < grid) c = c + 3 * delta < 0 ? n - 1 : std::min(grid, c + 3 * delta);
-        else c = c == grid && delta < 0 ? grid - 3 : (c + delta) % n;
+    if (page_ == Voices || page_ == Buttons) {   // up and down move by a row of the grid
+        const int wide = page_ == Voices ? 3 : 2, grid = page_ == Voices ? 3 * kClips : 8;
+        int& c = choice_[page_];
+        if (c < grid) c = c + wide * delta < 0 ? n - 1 : std::min(grid, c + wide * delta);
+        else c = c == grid && delta < 0 ? grid - wide : (c + delta) % n;
         notice_.clear();
         return;
     }
@@ -51,16 +52,21 @@ void Game::choose(int delta) {
 }
 
 void Game::adjust(int delta) {
-    if (inOnlineLobby()) {
+    if (inLobby()) {
         const Item item = lobbyItems()[lobbyChoice_];
         if (!item.value.empty()) item.act(delta);
         lobbyNotice_.clear();
         return;
     }
-    if (state_ != Menu) return;
+    if (!menuOpen()) return;
     if (page_ == Voices && choice_[Voices] < 3 * kClips) {
         int& c = choice_[Voices];
         c = c / 3 * 3 + (c % 3 + delta + 3) % 3;
+        notice_.clear();
+        return;
+    }
+    if (page_ == Buttons && choice_[Buttons] < 8) {
+        choice_[Buttons] ^= 1;
         notice_.clear();
         return;
     }
@@ -69,20 +75,23 @@ void Game::adjust(int delta) {
 }
 
 void Game::accept() {
-    if (inOnlineLobby()) {
+    if (inLobby()) {
         const Item item = lobbyItems()[lobbyChoice_];
         lobbyNotice_.clear();
         return item.act(item.value.empty() ? 0 : 1);
     }
-    if (link_) { if (link_->synced() && !computerHere()) link_->setReady(); return; }
+    if (link_ && !over_) { if (link_->synced() && !computerHere()) link_->setReady(); return; }
     if (state_ == Results) return begin(play_);
-    if (state_ != Menu) return;
+    if (!menuOpen()) return;
     const Item item = menuItems()[choice_[page_]];
     item.act(item.value.empty() ? 0 : 1);
 }
 
 void Game::back() {
-    if (link_ && online_ && !options_.lanCpu && (state_ == Playing || state_ == Results)) {
+    if (menuOpen() && page_ == Settings) return closeSettings();
+    if (menuOpen() && page_ == Buttons) return openPage(Controls);
+    if (menuOpen() && settingsPage(page_)) return openPage(Settings);
+    if (link_ && room_ && !options_.lanCpu && (state_ == Playing || state_ == Results)) {
         logNet((state_ == Playing ? text("back to the lobby from this PC at beat %.1f: ", tick_ / 48) : "back to the lobby after the match: ") + netText());
         if (state_ == Playing) link_->leaveRound();
         return toLobby("");
@@ -95,8 +104,7 @@ void Game::back() {
     }
     if (rejoin_) { rejoin_.reset(); notice_.clear(); return; }   // TEST-CPU
     if (state_ == Menu && page_ == EnterCode) return openPage(Online);
-    if (state_ == Menu && (page_ == Voices || page_ == Calibrate)) return openPage(Settings);
-    if (state_ == Menu && page_ == Trial) return openPage(trialFrom_);
+    if (state_ == Menu && page_ == ModePage) return openPage(solo_ ? Single : Couch);
     if (state_ == Menu && page_ != Main) return openPage(Main);
     if (state_ == Menu) { choice_[Main] = 5; return; }   // to QUIT; Enter then quits
     sound_.stop();
@@ -110,10 +118,13 @@ void Game::idle() {  // the scenery behind the menu
     scene_.reset(Mode::CoopEasy, static_cast<unsigned>(SDL_GetTicksNS()));
     idleMatch_ = std::make_unique<Match>(song_, Mode::CoopEasy);
     idleTick_ = -200;
-    sound_.playMenu();
+    if (!calibrating() && !recording()) sound_.playMenu();   // the lobby may end while somebody calibrates over it
 }
 
 void Game::handle(const SDL_Event& e) {
+    if (SDL_Event as; triggerButton(e, as)) return handle(as);
+    if (asking_ >= 0 && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_TEXT_INPUT))
+        return takeButton(e);
     if (recording() && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION || e.type == SDL_EVENT_TEXT_INPUT)) {
         const bool cancel = (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) ||
                             (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST || e.gbutton.button == SDL_GAMEPAD_BUTTON_START));
@@ -161,22 +172,21 @@ void Game::handle(const SDL_Event& e) {
             if (e.key.key == SDLK_C && online_) copyCode();
             break;
         }
-        if (e.key.key == SDLK_T && inOnlineLobby()) return openWriting();
+        if (e.key.key == SDLK_T && inLobby()) return openWriting();
         if (s == SDL_SCANCODE_ESCAPE) return back();
         if (s == SDL_SCANCODE_F11) return fullscreen();
+        if (s == SDL_SCANCODE_F1) return openSettings();
         if (state_ != Playing) {
             if (s == SDL_SCANCODE_UP) choose(-1);
             if (s == SDL_SCANCODE_DOWN) choose(1);
             if (s == SDL_SCANCODE_LEFT) adjust(-1);
             if (s == SDL_SCANCODE_RIGHT) adjust(1);
             if (s == SDL_SCANCODE_RETURN || s == SDL_SCANCODE_KP_ENTER) accept();
+            if (s == SDL_SCANCODE_DELETE && menuOpen() && page_ == Buttons) clearButton();
             break;
         }
-        const double t = sound_.tickAt(e.key.timestamp);
-        if (s == SDL_SCANCODE_Z || s == SDL_SCANCODE_SPACE) press(ownerOfKeys(0), Button::A, t);
-        if (s == SDL_SCANCODE_X) press(ownerOfKeys(0), Button::B, t);
-        if (s == SDL_SCANCODE_COMMA || s == SDL_SCANCODE_KP_1) press(ownerOfKeys(1), Button::A, t);
-        if (s == SDL_SCANCODE_PERIOD || s == SDL_SCANCODE_KP_2) press(ownerOfKeys(1), Button::B, t);
+        int who = -1;
+        if (Button hit{}; hitOf(e, who, hit)) press(who, hit, sound_.tickAt(e.key.timestamp));
         break;
     }
     case SDL_EVENT_GAMEPAD_ADDED:
@@ -201,7 +211,7 @@ void Game::handle(const SDL_Event& e) {
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
         const int b = e.gbutton.button;
         if (b == SDL_GAMEPAD_BUTTON_BACK && voiceKeys(SDL_SCANCODE_F3)) break;
-        if (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER && inOnlineLobby()) break;   // held to talk
+        if (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER && inLobby()) break;   // held to talk
         if (writing_) { closeWriting(); break; }
         if (b == SDL_GAMEPAD_BUTTON_START && link_ && state_ == Playing && SDL_GetTicksNS() < link_->startAt() + 2000000000ull) break;   // "ready" pressed twice
         if (b == SDL_GAMEPAD_BUTTON_START && (state_ == Playing || state_ == Results)) return back();
@@ -214,14 +224,11 @@ void Game::handle(const SDL_Event& e) {
             if (b == SDL_GAMEPAD_BUTTON_WEST && online_) copyCode();
             if (b == SDL_GAMEPAD_BUTTON_NORTH && typing()) pasteCode();
             if (b == SDL_GAMEPAD_BUTTON_EAST) back();
+            if (b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) openSettings();
             break;
         }
         int who = -1;
-        for (size_t i = 0; i < pads_.size(); ++i)
-            if (SDL_GetGamepadID(pads_[i]) == e.gbutton.which) who = ownerOfPad(i);
-        const double t = sound_.tickAt(e.gbutton.timestamp);
-        if (b == SDL_GAMEPAD_BUTTON_SOUTH) press(who, Button::A, t);
-        if (b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_WEST) press(who, Button::B, t);
+        if (Button hit{}; hitOf(e, who, hit)) press(who, hit, sound_.tickAt(e.gbutton.timestamp));
         break;
     }
     default:
@@ -230,6 +237,8 @@ void Game::handle(const SDL_Event& e) {
 }
 
 // ---- settings, kept next to the program
+static const char* const kDeviceNames[6] = {"device_1", "device_1_id", "device_1_nth", "device_2", "device_2_id", "device_2_nth"};
+
 std::string Game::settingsPath() const {
     const char* base = SDL_GetBasePath();
     return std::string(base ? base : "") + "settings.txt";
@@ -271,32 +280,49 @@ void Game::loadSettings() {   // "name number" pairs
         if (k == "sabotage") sabotage_ = v != 0;
         if (k == "metronome") metronome_ = v != 0;
         if (k == "use_voices") useVoices_ = v != 0;
+        if (k == "full_screen") fullScreen_ = v != 0;
         if (k == "hear_voices") hearVoices_ = v != 0;
         if (k == "voice_mode") voiceMode_ = std::clamp(v, 0, 2);
         if (k == "voice_in_matches") matchVoice_ = v != 0;
+        if (k == "microphone") microphone_ = std::max(0, v);
+        if (k == "mute_friend") friendMuted_ = v != 0;
         if (k == "voice_volume") volume_ = std::clamp(v, 0, 200);
         if (k == "host_token") token_ = static_cast<uint8_t>(std::clamp(v, 0, 127));
         if (k == "online_mode") onlineMode_ = std::clamp(v, 0, kOnlineModes - 1);
+        if (k == "hide_delay") hide_ = static_cast<Hide>(std::clamp(v, 0, 3));
         if (k == "play_as") side_ = v != 0;
         if (k == "cpu_level") level_ = std::clamp(v, 0, 4);
-        if (k == "controls_1") control_[0] = std::clamp(v, 0, kControls - 1);
-        if (k == "controls_2") control_[1] = std::clamp(v, 0, kControls - 1);
+        for (int n = 0; n < 6; ++n)
+            if (k == kDeviceNames[n]) {
+                Device& d = device_[n / 3];
+                if (n % 3 == 0) d.kind = static_cast<Device::Kind>(std::clamp(v, 0, 2));
+                else (n % 3 == 1 ? d.id : d.nth) = v;
+            }
+        for (int n = 0; n < 8; ++n) {
+            if (k == text("key_%d", n)) (&keyOf_[0][0][0])[n] = v > 0 && v < SDL_SCANCODE_COUNT ? v : 0;
+            if (k == text("pad_%d", n)) (&padOf_[0][0][0])[n] = (v >= 0 && v < SDL_GAMEPAD_BUTTON_COUNT) || v == kLeftTrigger || v == kRightTrigger ? v : -1;
+        }
     }
-    if (control_[0] == control_[1]) control_[0] = control_[1] = Auto;
+    if (device_[0].kind == Device::Pad && device_[0] == device_[1]) device_[1] = {};
+    for (int who = 0; who < 2; ++who)
+        for (int b = 0; b < 2; ++b) if (!keyOf_[who][b][0] || padOf_[who][b][0] < 0) normalButtons(who);   // a damaged file must not leave a shot without a button
     std::fclose(f);
 }
 
 void Game::save() const {
     if (options_.quietLog) return;   // tests
     if (FILE* f = std::fopen(settingsPath().c_str(), "w")) {
-        std::fprintf(f, "delay_ms %d\npicture_late_ms %d\neasy_course %d\nchallenge_misses %d\nchallenge_rising %d\nmetronome %d\npunishing %d\nplay_as %d\nonline_mode %d\nhost_token %d\nvoice_mode %d\nvoice_in_matches %d\nvoice_volume %d\ncpu_level %d\ncontrols_1 %d\ncontrols_2 %d\nsabotage %d\nuse_voices %d\nhear_voices %d\n",
-                     offsetMs_, pictureMs_, easyCourse_, limit_, rising_, metronome_, punishing_, side_, onlineMode_, token_, voiceMode_, matchVoice_, volume_, level_, control_[0], control_[1], sabotage_, useVoices_, hearVoices_);
+        std::fprintf(f, "delay_ms %d\npicture_late_ms %d\neasy_course %d\nchallenge_misses %d\nchallenge_rising %d\nmetronome %d\npunishing %d\nplay_as %d\nonline_mode %d\nhost_token %d\nvoice_mode %d\nvoice_in_matches %d\nvoice_volume %d\ncpu_level %d\nsabotage %d\nuse_voices %d\nhear_voices %d\nhide_delay %d\nfull_screen %d\nmicrophone %d\nmute_friend %d\n",
+                     offsetMs_, pictureMs_, easyCourse_, limit_, rising_, metronome_, punishing_, side_, onlineMode_, token_, voiceMode_, matchVoice_, volume_, level_, sabotage_, useVoices_, hearVoices_, static_cast<int>(hide_), fullScreen_, microphone_, friendMuted_);
+        for (int n = 0; n < 6; ++n) std::fprintf(f, "%s %d\n", kDeviceNames[n], n % 3 == 0 ? device_[n / 3].kind : n % 3 == 1 ? device_[n / 3].id : device_[n / 3].nth);
+        for (int n = 0; n < 8; ++n) std::fprintf(f, "key_%d %d\npad_%d %d\n", n, (&keyOf_[0][0][0])[n], n, (&padOf_[0][0][0])[n]);
         std::fclose(f);
     }
 }
 
 int Game::run() {
     if (!options_.autoplay) loadSettings();   // tests do not depend on what the player has chosen
+    if (fullScreen_ && window_) SDL_SetWindowFullscreen(window_, true);
     if (options_.metronome) metronome_ = true;
     sound_.load(options_.data, song_);
     if (!sound_.open(options_.mute)) {
@@ -313,7 +339,9 @@ int Game::run() {
     const Uint64 period = static_cast<Uint64>(1e9 / hz);
     idle();
     netDelay_ = options_.netDelay;
-    changeHide(options_.hide);
+    if (options_.hide >= 0) hide_ = static_cast<Hide>(std::clamp(options_.hide, 0, 3));
+    if (options_.open == "controls") openPage(Controls);
+    if (options_.open == "calibration") openPage(Calibrate);
     if (options_.autoplay) beginTest(true);
     if (options_.recordVoices) {
         if (!pretendDevices()) { std::printf("--test-record-voices needs SDL_AUDIO_DRIVER=disk\n"); return 2; }
@@ -322,7 +350,7 @@ int Game::run() {
     if (options_.lanHost || options_.lanJoin) {
         const std::string& m = options_.mode;
         const Mode mode = m == "training" ? Mode::CoopTraining : m == "memory" ? Mode::CoopMemory : m == "easy" ? Mode::CoopEasy : m == "copycat" ? Mode::Copycat : Mode::Versus;
-        openLink(options_.lanHost, {mode, options_.easy, mode == Mode::Copycat && !options_.limit ? Match::kCopyLimit : options_.limit, options_.rising, options_.side == 0 ? 0 : options_.lanHost && options_.solo ? 1 : 0, options_.punishing, options_.sabotage});
+        openLink(options_.lanHost, {mode, options_.easy, mode == Mode::Copycat && !options_.limit ? Match::kCopyLimit : options_.limit, options_.rising, options_.side == 0 ? 0 : options_.lanHost && options_.solo ? 1 : 0, options_.punishing, options_.sabotage, m == "twin"});
     }
     testCpu_ = options_.testCpu;   // TEST-CPU
     if (testCpu_) level_ = options_.level;   // TEST-CPU
@@ -377,6 +405,8 @@ int Game::run() {
         runRecording(SDL_GetTicksNS());
         runCalibration(SDL_GetTicksNS());
         if (!options_.calibrate.empty()) calibrationTest();
+        if (!options_.controls.empty()) controlsTest();
+        if (!options_.pretend.empty()) pretendTest();
         if (options_.recordVoices) recordingTest();
         timed("network");
         if (now < next) {
@@ -424,6 +454,8 @@ int Game::run() {
 int main(int argc, char** argv) {
     SDL_SetMainReady();
     Options o;
+    std::string pictures;
+    bool devices = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const auto value = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -471,6 +503,9 @@ int main(int argc, char** argv) {
         else if (a == "--test-lobby-tour") o.tour = true;
         else if (a == "--test-no-log") o.quietLog = true;
         else if (a == "--test-computer-here") o.testCpu = true;   // TEST-CPU
+        else if (a == "--test-menu") {}                          // from an older version: TEST TOOLS is always in Settings now
+        else if (a == "--test-pretend") o.pretend = value();
+        else if (a == "--test-controls") o.controls = value();
         else if (a == "--online-host") o.onlineHost = true;
         else if (a == "--online-join") o.onlineJoin = value();
         else if (a == "--test-code-back") o.back = value();
@@ -479,6 +514,9 @@ int main(int argc, char** argv) {
         else if (a == "--leave-after") o.minutes = std::atof(value().c_str());   // minutes without another player
         else if (a == "--test-disc") o.disc = value();         // first start of the version for other players: this disc image, without asking
         else if (a == "--mute") o.mute = true;
+        else if (a == "--devices") devices = true;              // for the launcher: what is connected
+        else if (a == "--pictures") pictures = value();          // for the launcher: draws them from --data and ends
+        else if (a == "--open") o.open = value();                // for the launcher: "controls" or "calibration"
         else if (a == "--test-voices") o.voices = value();
         else if (a == "--test-calibrate") o.calibrate = value();
         else if (a == "--test-offsets") std::sscanf(value().c_str(), "%d,%d", &o.offsets[0], &o.offsets[1]);
@@ -498,7 +536,11 @@ int main(int argc, char** argv) {
     int result = 1;
     SDL_Window* window = nullptr;
     try {
-        if (!o.shots.empty()) {
+        if (devices) {
+            result = listDevices();
+        } else if (!pictures.empty()) {
+            result = drawPictures(o.data, pictures);
+        } else if (!o.shots.empty()) {
             SDL_Surface* target = SDL_CreateSurface(1248, 684, SDL_PIXELFORMAT_RGBA32);
             SDL_Renderer* r = SDL_CreateSoftwareRenderer(target);
             {
@@ -509,8 +551,10 @@ int main(int argc, char** argv) {
             SDL_DestroyRenderer(r);
             SDL_DestroySurface(target);
         } else {
+            if (!o.controls.empty())   // the pretend gamepads only
+                for (const char* h : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_XINPUT_ENABLED, SDL_HINT_JOYSTICK_DIRECTINPUT, SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_WGI, SDL_HINT_JOYSTICK_GAMEINPUT}) SDL_SetHint(h, "0");
             // The computer players of a test must not be disturbed by a gamepad that somebody is using.
-            if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | (o.autoplay || o.lanCpu || o.testCpu || o.tour || !o.calibrate.empty() ? 0 : SDL_INIT_GAMEPAD))) throw std::runtime_error(SDL_GetError());
+            if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | (o.autoplay || o.lanCpu || o.testCpu || o.tour || o.restarts >= 0 || !o.calibrate.empty() ? 0 : SDL_INIT_GAMEPAD))) throw std::runtime_error(SDL_GetError());
             SDL_Renderer* r = nullptr;
             if (!SDL_CreateWindowAndRenderer("Air Rally for two", 1248, 684, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &r))
                 throw std::runtime_error(SDL_GetError());
@@ -534,7 +578,7 @@ int main(int argc, char** argv) {
             "\n\nHas the disc been imported? See README.md.";
 #endif
         std::printf("%s\n", message.c_str());
-        if (o.shots.empty() && !o.autoplay) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Air Rally for two", message.c_str(), window);
+        if (o.shots.empty() && pictures.empty() && !o.autoplay) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Air Rally for two", message.c_str(), window);
     }
     SDL_Quit();
     return result;

@@ -6,12 +6,13 @@ Rhythm Heaven Fever, USA version (ISO, RVZ or WBFS).
 START
 1. Right-click the zip file and choose "Extract All". Do not start the game
    from inside the zip.
-2. Open the folder "Air Rally" and start "Air Rally".
+2. Open the folder "Air Rally" and start "Start Air Rally".
    Windows may say it does not know the program, because it is a hobby
    project without a paid signature. "More info" then shows a button to
    run it. Only do that if you got the file from someone you trust.
-3. Choose your disc image. The game reads it once, which takes a minute or two.
-   Your disc image is not changed.
+3. Drop your disc image onto the window, or choose it there, and press Install.
+   That is needed once and takes about a minute. Your disc image is not changed.
+   Then press Play. The launcher can also make a shortcut on your desktop.
 4. If Windows asks whether the game may use the network, allow it.
 
 PLAY ONLINE
@@ -21,18 +22,21 @@ The code contains your internet address in disguise: give it only to people
 you know.
 If the game shows you a code to send back, send it to your friend.
 
-KEYS
+KEYS (change them in the launcher: Controls, or in the game: Settings)
 A: Z, Space or ,      B: X or .      ESC: back
-In competitive mode A hits fast and B hits slow.
-On a gamepad: A is the bottom button, B the right or left one.
+A is the fast shot and B the slow one. In co-op either will do.
+On a gamepad: A or X is fast, B or Y is slow (PlayStation: Cross or Square is
+fast, Circle or Triangle is slow).
 T: chat    V: hold to talk    F2: mute yourself    F3: mute your friend
-Voice is off until you turn it on in the lobby.
+Voice chat is off until you turn it on, in the launcher or in the lobby.
 
 IF SOMETHING GOES WRONG
-Send your friend the files network-log.txt and setup-log.txt from this folder.
+Launcher, Help, "Make a report", and send the zip file it makes to whoever gave
+you the game. Names, folders, game codes and addresses are taken out of it.
 
 REMOVE IT
-Delete the folder. Nothing is installed anywhere else.
+Delete the folder, and the shortcut if you made one. Nothing is installed
+anywhere else.
 
-Please do not pass on the folder "import": it holds pictures and music from
-your disc. Pass on the original zip instead.
+Please do not pass on the folders "import" and "data": they hold pictures and
+music from your disc. Pass on the original zip instead.

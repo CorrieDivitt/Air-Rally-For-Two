@@ -198,8 +198,10 @@ def import_from(root, out_dir, say=print):
         stretched = tempo.stretch_song(ffmpeg, music["pcm"], music["rate"], chart["seconds_per_tick"])
         for name, channels in zip(("music_speedup.wav", "music_speedup_loop.wav"), stretched):
             wav.write_wav(os.path.join(partial, name), channels, music["rate"])
+        for percent, channels in tempo.steady_songs(ffmpeg, music["pcm"], music["rate"]).items():
+            wav.write_wav(os.path.join(partial, "music_%d.wav" % percent), channels, music["rate"])
     else:
-        say("No ffmpeg with Rubber Band here: in the speeding-up option the music will change pitch with its speed.")
+        say("No ffmpeg with Rubber Band here: at other speeds the music will change pitch with its speed.")
     _write_json(os.path.join(partial, "scene.json"), scene.build(dol))
 
     say("Rendering effects and voices...")

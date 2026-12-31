@@ -30,9 +30,9 @@ else()
   FetchContent_MakeAvailable(SDL3)
 endif()
 
-set(GAME_FILES src/main.cpp src/app_match.cpp src/app_menus.cpp src/app_lobby.cpp src/app_link.cpp src/app_voices.cpp src/app_calibrate.cpp src/app_tests.cpp
+set(GAME_FILES src/main.cpp src/app_match.cpp src/app_menus.cpp src/app_lobby.cpp src/app_link.cpp src/app_voices.cpp src/app_calibrate.cpp src/app_controls.cpp src/app_tests.cpp
     src/game.cpp src/sound.cpp src/scene.cpp src/net.cpp src/internet.cpp src/secret.cpp src/voice.cpp src/talk.cpp src/clips.cpp
-    src/twin.cpp src/app_twin.cpp)
+    src/twin.cpp src/app_twin.cpp src/pictures.cpp src/devices.cpp)
 add_executable(air-rally ${GAME_FILES})
 target_link_libraries(air-rally PRIVATE SDL3::SDL3-static ws2_32 iphlpapi bcrypt)
 

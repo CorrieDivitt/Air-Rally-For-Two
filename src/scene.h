@@ -42,6 +42,8 @@ public:
     bool shuttleSpot(int ball, double tick, SDL_FPoint& at, float& size) const;
     void update(double tick, double seconds, const Match& match);
     void draw(const Veil& veil = {});
+    void drawAlone(int which, float size);   // pictures: 0 and 1 a player in the plane, 2 the shuttle, on nothing
+    void hidePlanes() { for (Plane& p : planes_) p.z = 0; }   // pictures: until the next reset
     // Where a point of the 832 x 456 picture lands in the window.
     SDL_FRect view() const { return view_; }
     bool clearView() const { return clearView_; }

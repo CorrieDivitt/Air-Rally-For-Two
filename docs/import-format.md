@@ -3,6 +3,7 @@
 | File | Contents |
 | --- | --- |
 | `music.wav` | the song, as decoded (no volume applied) |
+| `music_50.wav` to `music_90.wav` | the song at 50 to 90% speed, for two shuttles (the same) |
 | `music_speedup.wav`, `music_speedup_loop.wav` | the song for the speeding-up option, 50% to 150%: once to the end, and with one lap at 150% to repeat (only if ffmpeg with Rubber Band was found) |
 | `chart.json` | see below |
 | `scene.json` | how things move: `constants`, the `scenery` table, and `events` of the song (distance, speed, colours, clouds, snow) |

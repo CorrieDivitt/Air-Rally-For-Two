@@ -16,7 +16,7 @@ public:
     ~Talk() { close(); }
     void close() { closeMic(); closeSpeaker(); }
 
-    bool openMic();
+    bool openMic(int id = 0);                   // see microphoneId()
     void closeMic();
     bool micOpen() const { return mic_; }
     std::string micName() const;

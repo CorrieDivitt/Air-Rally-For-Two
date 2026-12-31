@@ -520,6 +520,24 @@ Affine Scene::anchor(int sheet, int anim, double frame, int part) const {
     return base * Affine::move(parts[part].x, parts[part].y) * Affine::turn(parts[part].angle);
 }
 
+void Scene::drawAlone(int which, float size) {
+    int width = 0, height = 0;
+    SDL_GetCurrentRenderOutputSize(renderer_, &width, &height);
+    scale_ = size;
+    view_ = {0, 0, static_cast<float>(width), static_cast<float>(height)};
+    quads_.clear();
+    if (which == 2) {
+        sprite(Main, kShuttle, 0, {}, 10, {});
+    } else {
+        sprite(Main, kPlaneAnim[which], 0, {}, 10, {});
+        sprite(Main, kPropeller, 0, anchor(Main, kPlaneAnim[which], 0, 1), 20, {});
+        sprite(Main, kRest[which], 0, anchor(Main, kPlaneAnim[which], 0, 0), 0, {});
+    }
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+    SDL_RenderClear(renderer_);
+    submit();
+}
+
 void Scene::draw(const Veil& veil) {
     int width = 0, height = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &width, &height);

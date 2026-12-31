@@ -6,6 +6,7 @@ which gets higher as it gets faster. The plan of speeds is the same as in src/ga
 """
 
 import array
+import concurrent.futures
 import shutil
 import subprocess
 import sys
@@ -66,6 +67,23 @@ def _lateness(ffmpeg, rate, speed):
     peak = max(max(out), -min(out))
     first = next(i for i, v in enumerate(out) if abs(v) > peak / 2)
     return first - at / speed
+
+
+def steady_songs(ffmpeg, channels, rate):
+    """The whole song at 50 to 90% speed, for two shuttles: {percent: a list of channels}."""
+    n = len(channels)
+    music = array.array("h", bytes(2 * n * len(channels[0])))
+    for i, c in enumerate(channels):
+        music[i::n] = c
+
+    def one(percent):
+        late = int(round(_lateness(ffmpeg, rate, percent / 100)))
+        got = _filter(ffmpeg, music, n, rate, percent / 100)
+        got = got[late * n:] if late >= 0 else array.array("h", bytes(-2 * late * n)) + got
+        return percent, [got[i::n] for i in range(n)]
+
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:      # ffmpeg does the work
+        return dict(pool.map(one, (50, 60, 70, 80, 90)))
 
 
 def stretch_song(ffmpeg, channels, rate, seconds_per_tick):

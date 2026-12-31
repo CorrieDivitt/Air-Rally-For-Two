@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Run by the game on its first start: setup.py DISC OUT. Tells the game how far it is ("STEP n text") and what went wrong ("ERROR text").
+"""Run by the game on its first start, or by the launcher: setup.py DISC OUT [UNPACKED]. Tells the game how far it is ("STEP n text") and what went wrong ("ERROR text").
 
 Python, nodtool and ffmpeg are in this folder, so nothing is installed or downloaded.
 """
@@ -19,7 +19,7 @@ NEEDED = 1500 * 1000 * 1000            # bytes free while importing
 STEPS = {"Extracting": 1, "Copying": 1, "Reading the chart": 2, "Decoding the music": 3, "Stretching": 4, "Rendering": 5, "Decoding sprites": 6}
 
 
-def main(source, out):
+def main(source, out, unpacked=None):
     log = open(os.path.join(os.path.dirname(out), "setup-log.txt"), "w", encoding="utf-8")
 
     def tell(line):
@@ -37,11 +37,11 @@ def main(source, out):
         return 1
 
     disc.say = say
-    cache = out + ".disc"
+    cache = unpacked or out + ".disc"          # look.py has checked and unpacked that disc already
     try:
         if shutil.disk_usage(os.path.dirname(out)).free < NEEDED:
             return fail("There is not enough free space on this drive. 1.5 GB is needed while the disc is read, and about 100 MB afterwards.")
-        for left in (cache, cache + ".partial"):
+        for left in (out + ".disc", cache + ".partial"):
             shutil.rmtree(left, ignore_errors=True)
         summary = importer.run(source, out, cache, say=say)
         if summary["problems"]:
@@ -65,4 +65,4 @@ def main(source, out):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], os.path.abspath(sys.argv[2])))
+    sys.exit(main(sys.argv[1], *[os.path.abspath(a) for a in sys.argv[2:4]]))

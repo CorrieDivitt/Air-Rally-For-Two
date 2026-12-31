@@ -20,22 +20,23 @@ downloads SDL 3.4.10, or pass `-SdlSource` with a folder that holds its sources.
 ## Give it to a friend
 
 ```powershell
-python packaging\pack.py --nodtool "path\to\nodtool-windows-x86_64.exe"
+python packaging\pack.py --nodtool "path\to\nodtool-windows-x86_64.exe"     # Pillow draws the icon
 ```
 
-This makes `build\friends\Air Rally.zip` (about 100 MB) from the built game: unzip, start, choose the disc image. Python, nodtool and ffmpeg are
+This makes `build\release\Air Rally.zip` (about 100 MB) from the built game: unzip, start `Start Air Rally.cmd`, choose the disc image. Python, nodtool and ffmpeg are
 inside, and nothing from a disc is: every file that goes in is named in the script. The friend needs their own disc image. Pass on only
 the zip, never a folder that has been played from, because that one holds `import`. This version (`src/setup.*`, `FOR_FRIENDS`) has no
 test options in its menus and plays with the normal one.
 
 ## Menus
 
-- **Single Player:** all modes with the computer, as Baxter (left) or Forthington (right). In co-op the computer never misses. CPU skill,
-  for the other modes: Easy misses
-  20 to 25% of its shots, Medium 8 to 12%, Hard 4 to 7%, Master one shot in the song (in a challenge, one each lap),
-  and Never Misses hits everything.
-- **Couch Play:** two people at this PC. Each player can be given a set of keys or a gamepad; "Auto" shares them out.
-- **LAN Play:** one PC hosts and chooses the mode, the options and its character; the other joins. Each needs its own import of the
+- **Single Player** and **Couch Play** list the modes. Choosing one opens its own page, with START and only the options that do
+  something in that mode.
+- **Single Player:** with or against the computer, as Baxter (left) or Forthington (right). In co-op the computer never misses. CPU SKILL,
+  for the other modes: Easy misses 20 to 25% of its shots, Medium 8 to 12%, Hard 4 to 7%, Master one shot in the song (in a
+  challenge, one each lap), and Never Misses hits everything.
+- **Couch Play:** two people at this PC. "Controls" in Settings gives each player the keyboard or one of the connected gamepads; "Auto" shares them out.
+- **LAN Play:** one PC hosts, the other joins, and both are in the same lobby as in Online Play. Each needs its own import of the
   same disc edition. Nothing to type in; `--net-peer <address>` helps if the two do not find each other. UDP port 47810.
 - **Online Play:** straight from PC to PC, without a server of ours. The host gets a code of 12 letters and digits, the friend types it in.
   While hosting, the game asks the home router (UPnP) to let the other player in through UDP port 47810, and closes it again afterwards.
@@ -47,11 +48,13 @@ test options in its menus and plays with the normal one.
   Once connected, both are in a lobby: the host chooses the mode and the options, and the match starts when both are ready. ESC in a match
   goes back to the lobby. The lobby has a text chat (T). A host keeps the same code as long as their internet address stays the same, and
   the join screen offers the code used last (`last-code.txt` next to the program).
-  Voice chat is off until a player turns on MY VOICE (hold V, or an open microphone that sends while somebody speaks) or VOICE IN MATCHES,
+  Voice chat is off until a player turns on MY MIC (hold V, or an open microphone that sends while somebody speaks) or VOICE IN MATCHES,
   which both need. F2 mutes the own microphone, F3 the friend. The microphone is closed whenever voice is off.
   What the two PCs send each other is encrypted (ECDH P-256 and AES-256-GCM, both from Windows), so nobody on the way can read along. It
   does not prove who the other player is: anyone who has the code can join. Messages are not saved.
-- **TEST: COMPUTER PLAYS HERE** (in Settings, for LAN and Online Play, for now): the computer plays this PC's side, for testing alone with two PCs.
+- **Test tools** (in Settings, never in the version for other players): SIMULATED PLAYER starts a second, unseen copy of the game on this
+  PC, so that HOST and JOIN in LAN and Online lead to a lobby and a match alone; PRETEND DELAY holds up everything between the PCs on a
+  LAN; COMPUTER PLAYS THIS SIDE is for testing alone with two PCs.
 - **Your own voices** (in Settings): for Baxter and for Forthington, record a shout for the fast shots, your own "bum bum bum" for the slow shots (both in
   Competitive, Challenge and Copycat) and a scream for the misses, which is added to the miss sound. RECORD counts you in; for the slow
   shot it first plays the beat, so speak the three syllables with the dots. About 0.7, 1.2 and 2 seconds at most; silence at the
@@ -60,11 +63,14 @@ test options in its menus and plays with the normal one.
   play for both planes, whoever flies them, also the computer. Over LAN and online each player's shots have that player's recordings
   for the plane, and all of them are sent,
   encrypted, to the other PC while you wait for the match, stay in its memory only and are gone with the connection. With HEAR THE
-  OTHER PLAYER'S VOICES off (in the online lobby: FRIEND'S SOUND BITES) you hear your own recordings on their shots instead; F3 (Back on a
+  OTHER PLAYER'S VOICES off (in the lobby: FRIEND'S SOUND BITES) you hear your own recordings on their shots instead; F3 (Back on a
   gamepad) brings back the original sounds for theirs. `fast.wav`, `slow.wav` and `miss.wav` are Baxter's, also from older versions;
   Forthington's begin with `forthington_`. Both PCs need this version.
-- **Settings:** full screen, calibration, and for LAN "hide delay" (plays your rival's racket on the beat before the news of
-  their shot is in; their voice always waits) and "pretend delay" (holds everything up on purpose, for testing).
+- **Settings** open from any menu and from a lobby with F1 or the right shoulder button (RB). A lobby stays connected behind them,
+  and no match begins until you say READY again. They hold calibration, your own voices, full screen, the controls and
+  "hide delay" (LAN and online: plays your rival's racket on the beat before the news of their shot is in; their voice always waits).
+- **Controls:** which device each player has, and up to two keys and two gamepad buttons (triggers too) for each shot. A key or button that is
+  already in use is swapped. A chosen gamepad is recognised again after it was unplugged; until then that player has what "Auto" gives.
 
 ## Modes
 
@@ -81,19 +87,20 @@ test options in its menus and plays with the normal one.
   the other one; in Couch Play red for player 1, blue for player 2. Each shot is named as it is played (FAST or SLOW); the list as a
   whole is never shown. A wrong button on a repeat counts as a miss there and then (the game says which was right), like a shuttle missed.
   The first shot of a turn is always on a bar line, so the count starts on one too. After a pause of about 8 beats the same player tries the same list again from its start; the list is never lost. Whoever reaches the number of
-  misses set under CHALLENGE ENDS AFTER is out (3 in a new copy). The song goes round and round at its normal speed; SPEED does not count here.
+  misses set under ENDS AFTER is out (3 in a new copy). The song goes round and round at its normal speed.
   Against the computer, it adds shots at random and first forgets by level: Easy at a list of about 4 to 6, Medium 7 to 10, Hard 11 to 15,
   Master 18 to 24, Never Misses never. It gets the next try right, and forgets again when the list has grown a little. It does not miss timing in this mode. There is no sabotage here.
 
-### Two shuttles (trial)
+### Two shuttles
 
-In Single Player and Couch Play only, to see whether it is any fun. A red and a blue shuttle, with Competitive's shots and timing windows.
+Over a network it goes at normal speed: each PC judges its own player, the host alone decides the serves and when the second shuttle joins.
+
+A red and a blue shuttle, with Competitive's shots and timing windows.
 Red starts alone; after 8 good hits in a row blue joins so that the two cross. A press answers the shuttle that is due. When both are
 due on one beat (DOUBLE!) one press returns both, one fast and one slow: A makes red the fast one, B blue. A miss removes that shuttle;
 it comes back after 8 more good hits, and if none is left the player who missed serves. Fewest misses in one song wins. The speed is one
 of its own, 50% (the start) to 100%. There is no sabotage, punishing, copycat or own voices here. With the mode not chosen, nothing changes.
-`python tools\twin_music.py build\twin` puts the music for the slower speeds beside that copy (needs ffmpeg with Rubber Band; without
-it the music is lower in pitch). Rules: `src/twin.*`, tests: `test_twin.exe build\import`.
+The import makes the music for the slower speeds; one from before that has it lower in pitch. Rules: `src/twin.*`, tests: `test_twin.exe build\import`.
 
 Options for every mode (over LAN the host's count, but each PC has its own metronome):
 
@@ -107,7 +114,7 @@ Options for every mode (over LAN the host's count, but each PC has its own metro
   away (rackets, counts and calls remain) and UPSIDE DOWN flips the picture.
   Timing and judging are never touched. A sabotaged computer misses about twice as often,
   and its own meter needs 4 to 16 hits, depending on the level, because all of its hits are Perfect.
-- **Speed:** 50% to 150% starts at half speed and gets 10% faster every 16 beats. The time to hit is never shorter than the
+- **Speed:** BPM INCREASES starts at half speed and gets 10% faster every 16 beats. The time to hit is never shorter than the
   original's. The importer stretches the music and the spoken numbers with ffmpeg if there is one with Rubber Band;
   otherwise the pitch of the music changes too and the numbers stay as they are.
 - **Course:** Normal is the original scenery. Easy keeps the cloud banks and the snow of the later song out of the way.
@@ -146,6 +153,14 @@ two tests: press on the clicks of a metronome after a count of four, then press 
 counts; the difference between the two moves the picture against the music. Pressing ahead of the picture is a habit and not a delay, so it gives 0. Both can also be changed by hand, 5 ms at a time, from -100 to 300.
 It moves the moment a press is judged; it never makes the windows wider.
 
+## The launcher
+
+`launcher\` is a window made with Windows PowerShell and WPF, which every Windows 10 and 11 has: Install, Play, Settings, Controls, Help.
+As soon as a disc image is chosen, `packaging\look.py` checks it, unpacks it and lets the game draw its pictures (`--pictures`, from
+`src\pictures.cpp`) into `data\art`; until then the launcher shows its own drawings. Install then runs `packaging\setup.py`.
+`launcher.ps1 -Snapshot out.png -Tab install -State found` draws a page into a file without showing the window. No game art is in it.
+Its Controls page and list of microphones ask the game what is connected (`--devices`, `src\devices.cpp`), so both use the same names and numbers.
+
 ## Tests
 
 ```powershell
@@ -154,9 +169,12 @@ build\cmake\Release\test_game.exe build\import
 python tests\online_test.py
 python tests\voice_test.py
 python tests\scene_test.py
+python tests\controls_test.py
+python tests\twin_test.py
+powershell -NoProfile -STA -ExecutionPolicy Bypass -File launcher\selftest.ps1 -Release "build\release\Air Rally" -Disc "D:\path\to\your disc image.iso"
 ```
 
-The last two play in real time with fixed limits, so on a busy PC they can fail without a fault. `AIR_RALLY_EXE` names another build to test.
+`online_test.py` and `voice_test.py` play in real time with fixed limits, so on a busy PC they can fail without a fault. `AIR_RALLY_EXE` names another build to test.
 
 `python tools\sound_test.py` writes a listening test of the sounds to `build\soundtest`. Formats and known guesses:
 [docs/import-format.md](docs/import-format.md). Licence: GPL-3.0-or-later.

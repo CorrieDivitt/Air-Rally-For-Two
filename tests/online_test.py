@@ -205,7 +205,7 @@ def computer(name, base, tour=False, pictures=None):
                             f.write(code)
                     guest = subprocess.Popen([os.path.join(folder, "game", "air-rally.exe"), "--test-computer-here", "--test-cpu-level", "4"] + (["--test-previous"] if tour else ["--online-join", code]) + [
                                               "--test-ports", str(base + 1), str(base)] + common, stdout=subprocess.DEVNULL, env=env)
-                if line.startswith(("result", "network:", "chat ")):
+                if line.startswith(("result", "network:", "chat ", "settings over")):
                     results.append(line.strip())
             host.wait(40)
         time.sleep(0.5)
@@ -222,7 +222,7 @@ def computer(name, base, tour=False, pictures=None):
     shots = [int(re.search(r"network: (\d+) shots", r)[1]) for r in results if r.startswith("network")]
     if tour:
         ok = still and all(x in log for x in ("match 1 starts, challenge", "the other player went back to the lobby", "match 2 starts, co-op memory")) and\
-            "chat received: The computer read: cafe ' ?" in results and sum(r.startswith("chat") for r in results) == 4
+            "chat received: The computer read: cafe ' ?" in results and "settings over the lobby: right" in results and "settings over a lost lobby: right" in results and sum(r.startswith("chat") for r in results) == 4
     else:
         ok = still and kept and len(shots) == 2 and min(shots) > 2 and log.count("played by the computer") == 2 and "127.0.0" not in log
     print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if tour else ": the host received %s shots" % shots))

@@ -37,50 +37,46 @@ void Game::onlineLobby() {
         }
     }
     label(0, 135, 1.1f, "A code contains your internet address in disguise. Only give it to people you know.", kGrey);
-    label(0, 175, 1.2f, "ESC: LEAVE", kGrey);
+    label(0, 175, 1.2f, "ESC: LEAVE     F1 or RB: SETTINGS", kGrey);
 }
 
 Link::Setup Game::onlineSetup() const {
     const ModeText& t = kModes[onlineMode_];
-    return {t.mode, easy(), t.limited ? limit_ : 0, rising_, side_, punishing_, sabotage_};
+    return {t.mode, easy(), t.limited ? limit_ : 0, rising_ && !t.twin, side_, punishing_ && !t.twin, sabotage_ && !t.twin, t.twin};
 }
 
 std::vector<Game::Item> Game::lobbyItems() {
-    std::vector<Item> v, own;
+    std::vector<Item> v;
     const Link::Setup& g = link_->setup();
     const std::string ready = link_->ready() ? "WAITING FOR THE OTHER PLAYER..." : link_->peerReady() ? "START! (THE OTHER PLAYER IS READY)" : "READY!";
     v.push_back({ready, "", "The match starts when both players are ready.", [this](int) { if (computerHere()) return; if (link_->host()) link_->setSetup(onlineSetup()); link_->setReady(); }});   // ready for what is on the screen now
     if (link_->host()) {
         v.push_back({"MODE", kModes[onlineMode_].name, kModes[onlineMode_].help, [this](int d) { onlineMode_ = (onlineMode_ + d + kOnlineModes) % kOnlineModes; save(); }});
         addSide(v);
-        addOptions(own);
-        v.insert(v.end(), own.begin() + 1, own.end() - (kModes[onlineMode_].limited ? 0 : 1));   // the metronome is each player's own; the number of misses is only for the challenge
-        if (kModes[onlineMode_].mode != Mode::Versus) std::erase_if(v, [](const Item& i) { return i.label == "SABOTAGE"; });
-        if (kModes[onlineMode_].mode == Mode::Copycat) std::erase_if(v, [](const Item& i) { return i.label == "SPEED"; });
+        addOptions(v, kModes[onlineMode_], true);
     } else {
-        addOptions(own);
-        v.push_back({"MODE", kModes[modeIndex(g.mode, g.missLimit)].name, "", nullptr});
+        v.push_back({"MODE", kModes[modeIndex(g)].name, "", nullptr});
         v.push_back({"PLAY AS", link_->side() ? "FORTHINGTON" : "BAXTER", "", nullptr});
-        v.push_back({"PUNISHING MODE", g.punishing ? "ON" : "OFF", "", nullptr});
-        if (g.mode == Mode::Versus) v.push_back({"SABOTAGE", g.sabotage ? "ON" : "OFF", "", nullptr});
-        if (g.mode != Mode::Copycat) v.push_back({"SPEED", g.rising ? "50% TO 150%" : "NORMAL", "", nullptr});
+        if (g.missLimit) v.push_back({"ENDS AFTER", text("%d %s", g.missLimit, g.missLimit == 1 ? "MISS" : "MISSES"), "", nullptr});
+        if (!g.twin) v.push_back({"PUNISHING MODE", g.punishing ? "ON" : "OFF", "", nullptr});
+        if (g.mode == Mode::Versus && !g.twin) v.push_back({"SABOTAGE", g.sabotage ? "ON" : "OFF", "", nullptr});
+        if (g.mode != Mode::Copycat && !g.twin) v.push_back({"SPEED", g.rising ? "BPM INCREASES" : "NORMAL", "", nullptr});
         v.push_back({"COURSE", g.easy ? "EASY" : "NORMAL", "", nullptr});
-        if (g.missLimit) v.push_back({"CHALLENGE ENDS AFTER", text("%d %s", g.missLimit, g.missLimit == 1 ? "MISS" : "MISSES"), "", nullptr});
     }
-    v.push_back(own.front());
-    v.push_back({"HIDE DELAY", hideText(), "Competitive. 1 never guesses. 2 plays your rival's swing on the beat, 3 also their racket.", [this](int d) { changeHide(d); }});
+    addMetronome(v);   // each player's own
     addVoice(v);
     v.push_back({"WRITE A MESSAGE", "", "Or press T. Enter sends it, Esc goes back to the options.", [this](int) { openWriting(); }});
+    v.push_back({"SETTINGS", "", "Calibration, screen, voices and controls. You stay connected. F1 opens them too.", [this](int) { openSettings(); }});
     v.push_back({"LEAVE", "", "Ends the connection.", [this](int) { back(); }});
     lobbyChoice_ = std::clamp(lobbyChoice_, 0, static_cast<int>(v.size()) - 1);
     while (!v[lobbyChoice_].act) lobbyChoice_ = (lobbyChoice_ + 1) % static_cast<int>(v.size());
     return v;
 }
 
-// ---- voice: while connected online. Off until this player turns it on.
+// ---- voice: while connected in a lobby or a match with a person. Off until this player turns it on.
 void Game::voice() {
     const Uint64 now = SDL_GetTicksNS();
-    if (!link_ || !link_->synced() || link_->ended() || !(online_ || options_.tone)) {
+    if (!link_ || !link_->synced() || link_->ended() || !(room_ || options_.tone)) {
         if (talk_.speakerOpen()) talk_.close();
         micFailed_ = false;
         return;
@@ -95,10 +91,10 @@ void Game::voice() {
         if (talk_.micOpen()) talk_.closeMic();
         micFailed_ = false;
     } else if (!talk_.micOpen() && !micFailed_) {
-        micFailed_ = realMicForbidden() || !talk_.openMic();
+        micFailed_ = realMicForbidden() || !talk_.openMic(microphone_);
     }
     const bool held = heldToTalk();
-    const Talk::Send how = micMuted_ ? Talk::Send::No : match || voiceMode_ == 2 || (state_ == Results && matchVoice_) ? Talk::Send::Speaking : held ? Talk::Send::Always : Talk::Send::No;
+    const Talk::Send how = micMuted_ || recording() ? Talk::Send::No : match || voiceMode_ == 2 || (state_ == Results && matchVoice_) ? Talk::Send::Speaking : held ? Talk::Send::Always : Talk::Send::No;
     for (const VoiceFrame& f : talk_.listen(how)) { link_->sendVoice(f); ++voiceSent_; }
     if (options_.tone && match && now >= nextTone_) {   // tests: as much to send as somebody who never stops talking
         nextTone_ = std::max(nextTone_ + 20000000, now);
@@ -146,10 +142,10 @@ void Game::addVoice(std::vector<Item>& v) {
     static const char* names[] = {"OFF", "HOLD V TO TALK", "OPEN MICROPHONE"};
     const std::string name = talk_.micName();
     const std::string mic = micFailed_ ? "No microphone was found. Windows' sound settings choose which one is used." : name.empty() ? "Your friend hears you only after you turn this on." : cleanText("Uses " + name, 90);
-    v.push_back({"MY VOICE", names[voiceMode_], mic, [this](int d) { voiceMode_ = (voiceMode_ + d + 3) % 3; micFailed_ = false; save(); }});
+    v.push_back({"MY MIC", names[voiceMode_], mic, [this](int d) { voiceMode_ = (voiceMode_ + d + 3) % 3; micFailed_ = false; save(); }});
     v.push_back({"VOICE IN MATCHES", matchVoice_ ? "ON" : "OFF", "ON: you hear each other during a match too, if your friend also turns it on.", [this](int) { matchVoice_ = !matchVoice_; micFailed_ = false; save(); }});
     v.push_back({"FRIEND'S VOICE", friendMuted_ ? "MUTED" : text("%d%%", volume_), "Left and right: how loud. F3, or Back on a gamepad, mutes your friend at any time.", [this](int d) {
-                     if (friendMuted_) { friendMuted_ = false; return; }
+                     if (friendMuted_) { friendMuted_ = false; save(); return; }
                      volume_ = std::clamp(volume_ + 10 * d, 0, 200);
                      save();
                  }});
@@ -158,8 +154,8 @@ void Game::addVoice(std::vector<Item>& v) {
 
 bool Game::voiceKeys(SDL_Scancode k) {
     if (!link_ || !link_->synced()) return false;
-    if (k == SDL_SCANCODE_F2 && online_) micMuted_ = !micMuted_;
-    else if (k == SDL_SCANCODE_F3) friendMuted_ = !friendMuted_;
+    if (k == SDL_SCANCODE_F2 && room_) micMuted_ = !micMuted_;
+    else if (k == SDL_SCANCODE_F3) { friendMuted_ = !friendMuted_; save(); }
     else return false;
     return true;
 }
@@ -245,13 +241,13 @@ void Game::matchLobby() {
     box(0, -228, 832, 456, {10, 24, 48, 185});
     label(0, -192, 4, "LOBBY", kYellow);
     const double ping = link_->roundTripMs();
-    label(0, -158, 1.3f, text("You are %s, on the %s.", kNames[link_->side()], link_->side() ? "right" : "left"), kWhite);
+    fitted(0, -160, 1.1f, 810, text("You are %s, on the %s.     ", kNames[link_->side()], link_->side() ? "right" : "left") + hitText(), kWhite);
     label(0, -140, 1.1f, text(ping > 60 ? "There and back: %.0f ms. That is far: the other player's hits may come late." : "There and back: %.0f ms", ping), ping > 60 ? kYellow : kGrey);
     float y = -106;
     for (size_t i = 0; i < items.size(); ++i) {
         const Item& item = items[i];
         const bool on = static_cast<int>(i) == lobbyChoice_ && !writing_, setting = !item.value.empty(), last = i + 1 == items.size();
-        if (i == 1 || (item.label == "METRONOME" && item.act) || item.label == "MY VOICE" || item.label == "WRITE A MESSAGE") y += 5;   // what is each player's own stands apart
+        if (i == 1 || (item.label == "METRONOME" && item.act) || item.label == "MY MIC" || item.label == "WRITE A MESSAGE") y += 5;   // what is each player's own stands apart
         const float h = i ? 15.0f : 24.0f;
         if (on && !writing_) box(-200, y - h / 2, 412, h, bar);
         if (setting) {
@@ -267,30 +263,28 @@ void Game::matchLobby() {
     unread_ = 0;
     const std::string who = computerHere() ? "THE COMPUTER PLAYS ON THIS PC." : link_->host() ? "" : "The host chooses the mode and the options.";
     const std::string& help = items[lobbyChoice_].help;
-    label(0, 176, 1.1f, !lobbyNotice_.empty() ? lobbyNotice_ : lobbyChoice_ || who.empty() ? help : who, lobbyNotice_.empty() ? kWhite : kYellow);
-    label(0, 193, 1.0f, "A = Z, Space or ,     B = X or .     On a gamepad: A = bottom, B = right or left", kGrey);
-    label(0, 212, 1.0f, "ENTER: select     LEFT / RIGHT: change     ESC: leave     In a match, ESC or Start: back here", kGrey);
+    label(0, 183, 1.1f, !lobbyNotice_.empty() ? lobbyNotice_ : lobbyChoice_ || who.empty() ? help : who, lobbyNotice_.empty() ? kWhite : kYellow);
+    label(0, 206, 1.1f, "ENTER: select     LEFT / RIGHT: change     ESC: leave     F1 or RB: SETTINGS", kGrey);
 }
 
 void Game::lobby() {
     if (online_ && !link_->connected()) return onlineLobby();
-    if (inOnlineLobby()) return matchLobby();
+    if (inLobby()) return matchLobby();
     panel(-330, -120, 660, 230, 215);
     const bool found = link_->connected(), set = found && link_->synced();
     label(0, -80, 2.6f, set ? "CONNECTED!" : found ? "SETTING THE CLOCKS..." : link_->host() || options_.lanAny ? "WAITING FOR A PLAYER..." : "LOOKING FOR A GAME...", kYellow);
-    if (!found) label(0, -30, 1.3f, options_.lanAny ? "On the other PC: LAN PLAY, then JOIN or HOST" : link_->host() ? "On the other PC: LAN PLAY, then JOIN A GAME" : "On the other PC: LAN PLAY, then HOST", kWhite);
+    if (!found) label(0, -30, 1.3f, options_.lanAny ? "On the other PC: LAN PLAY, then JOIN or HOST" : link_->host() ? "On the other PC: LAN PLAY, then JOIN A GAME" : "On the other PC: LAN PLAY, then HOST A GAME", kWhite);
     if (set) {
         const Link::Setup& g = link_->setup();
-        const char* mode = kModes[modeIndex(g.mode, g.missLimit)].name;
+        const char* mode = kModes[modeIndex(g)].name;
         label(0, -48, 1.5f, g.missLimit ? text("%s, OUT AFTER %d", mode, g.missLimit) : mode, kWhite);
-        label(0, -27, 1.1f, text("SPEED: %s     COURSE: %s     PUNISHING: %s%s", g.rising && g.mode != Mode::Copycat ? "50% TO 150%" : "NORMAL", g.easy ? "EASY" : "NORMAL", g.punishing ? "ON" : "OFF",
+        label(0, -27, 1.1f, text("SPEED: %s     COURSE: %s     PUNISHING: %s%s", g.rising && g.mode != Mode::Copycat ? "BPM INCREASES" : "NORMAL", g.easy ? "EASY" : "NORMAL", g.punishing ? "ON" : "OFF",
                                  g.mode != Mode::Versus ? "" : g.sabotage ? "     SABOTAGE: ON" : "     SABOTAGE: OFF"), kGrey);
         label(0, -7, 1.3f, text("You are %s, on the %s", kNames[link_->side()], link_->side() ? "right" : "left"), kWhite);
         const bool far = online_ && link_->roundTripMs() > 60;
         label(0, 12, far ? 1.1f : 1.0f, text(far ? "There and back: %.0f ms. That is far: your rival's hits may come late" : "There and back: %.1f ms", link_->roundTripMs()), far ? kYellow : kGrey);
         label(0, 35, 1.6f, link_->ready() ? "WAITING FOR THE OTHER PLAYER..." : "PRESS ENTER WHEN YOU ARE READY", link_->ready() ? kGrey : kWhite);
     }
-    if (set && link_->delayMs()) label(0, 62, 1.1f, text("PRETEND DELAY: %d ms EACH WAY  (in SETTINGS)", link_->delayMs()), kYellow);
-    if (set) label(0, 78, 1.1f, "HIDE DELAY: " + hideText() + "  (UP / DOWN)", kGrey);
-    label(0, 96, 1.2f, computerHere() ? "THE COMPUTER PLAYS ON THIS PC.  ESC: LEAVE" : "ESC: LEAVE", kGrey);
+    if (set && link_->delayMs()) label(0, 62, 1.1f, text("PRETEND DELAY: %d ms EACH WAY", link_->delayMs()), kYellow);
+    label(0, 96, 1.2f, computerHere() ? "THE COMPUTER PLAYS ON THIS PC.  ESC: LEAVE" : room_ ? "ESC: LEAVE     F1 or RB: SETTINGS" : "ESC: LEAVE", kGrey);
 }

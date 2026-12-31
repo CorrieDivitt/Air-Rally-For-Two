@@ -19,11 +19,53 @@ uint32_t fingerprint(const Song& song) {
 }
 }  // namespace
 
+// ---- TEST-CPU: SIMULATED PLAYER. It takes the other role of ours, on this PC only.
+void Game::endPretend() {
+    pretendDone_ = false;
+    if (!pretendProcess_) return;
+    SDL_KillProcess(pretendProcess_, true);
+    SDL_WaitProcess(pretendProcess_, true, nullptr);
+    SDL_DestroyProcess(pretendProcess_);
+    pretendProcess_ = nullptr;
+}
+
+void Game::runPretend(Uint64 now) {
+    if (!pretend_ || pretendDone_ || !room_ || link_->connected() || now < roleSince_ + (link_->host() && online_ ? 6000000000ull : 2000000000ull)) return;   // time to see the page with the code
+    pretendDone_ = true;
+#ifndef FOR_FRIENDS
+    const char* base = SDL_GetBasePath();
+    std::vector<std::string> a{std::string(base ? base : "") + "air-rally.exe", "--data", options_.data, "--mute", "--test-no-log", "--lan-cpu", "--test-computer-here", "--leave-after", "0.5", "--test-ports", "47811", std::to_string(options_.port)};
+    const auto add = [&](std::initializer_list<const char*> more) { a.insert(a.end(), more.begin(), more.end()); };
+    if (!online_) add({link_->host() ? "--lan-join" : "--lan-host", "--net-peer", "127.0.0.1"});
+    else {
+        add({"--test-no-lan", "--test-router", "none", "--test-stun", "127.0.0.1:9"});   // asks nobody outside
+        if (link_->host()) { add({"--online-join"}); a.push_back(encodeCode({*parsePlace("127.0.0.1:" + std::to_string(options_.port)), token_})); }
+        else add({"--online-host", "--test-token", "99"});
+    }
+    std::vector<const char*> args;
+    for (const std::string& s : a) args.push_back(s.c_str());
+    args.push_back(nullptr);
+    SDL_Environment* env = SDL_CreateEnvironment(true);
+    SDL_SetEnvironmentVariable(env, "SDL_VIDEO_DRIVER", "offscreen", true);
+    SDL_SetEnvironmentVariable(env, "SDL_AUDIO_DRIVER", "dummy", true);
+    SDL_PropertiesID p = SDL_CreateProperties();
+    SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args.data());
+    SDL_SetPointerProperty(p, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
+    SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(p, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetBooleanProperty(p, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    pretendProcess_ = SDL_CreateProcessWithProperties(p);
+    if (!pretendProcess_) std::printf("simulated player: %s\n", SDL_GetError());
+    SDL_DestroyProperties(p);
+    SDL_DestroyEnvironment(env);
+#endif
+}
+
 // ---- playing with another PC
 // Over the internet: straight to the other PC, whose address is in the code.
 void Game::openOnline(bool host, const Link::Setup& setup, const std::optional<Code>& code) {
     openLink(host, setup);
-    online_ = true;
+    online_ = room_ = true;
     if (!host && testCpu_) rejoin_ = code;   // TEST-CPU
     link_->pretendDelay(0);
     logNet(host ? "online: hosting" : "online: joining with a code");
@@ -38,8 +80,6 @@ void Game::openOnline(bool host, const Link::Setup& setup, const std::optional<C
     std::erase_if(closing_, [](auto& i) { return i->done(); });
     internet_ = std::make_unique<Internet>(options_.port, host, options_.internet);
     asked_ = false;
-    lobbyChoice_ = 0;
-    lobbyNotice_.clear();
     code_.clear();
     typed_.clear();
     typedNotice_.clear();
@@ -131,6 +171,7 @@ std::string Game::netText() const {
 }
 
 void Game::openLink(bool host, const Link::Setup& setup) {
+    endPretend();
     rejoin_.reset();
     chat_.clear();
     echo_.clear();
@@ -138,7 +179,9 @@ void Game::openLink(bool host, const Link::Setup& setup) {
     draft_.clear();
     writing_ = false;
     unread_ = 0;
-    online_ = false;
+    online_ = room_ = over_ = false;
+    lobbyChoice_ = 0;
+    lobbyNotice_.clear();
     if (state_ == Playing) sound_.stop();
     hostSetup_ = setup;
     net_ = {};
@@ -156,7 +199,14 @@ void Game::openLink(bool host, const Link::Setup& setup) {
     if (arriving) idle();
 }
 
+// On the local network, without a code; the lobby is the same.
+void Game::openLan(bool host) {
+    openLink(host, onlineSetup());
+    room_ = true;
+}
+
 void Game::closeLink(const std::string& why) {
+    endPretend();
     if (state_ == Playing && options_.lanCpu) reportNet();
     if (state_ != Lobby) sound_.stop();   // from the lobby the menu music carries on
     link_.reset();
@@ -165,8 +215,10 @@ void Game::closeLink(const std::string& why) {
     cpu_.clear();
     setVoices();   // theirs go with the connection
     state_ = Menu;
-    page_ = online_ ? Online : Lan;
-    online_ = false;
+    const Page from = online_ ? Online : Lan;
+    if (over_) settingsFrom_ = from, lostNotice_ = why;   // whoever is in the settings stays there
+    else page_ = from;
+    online_ = room_ = over_ = false;
     if (internet_) { internet_->stop(); closing_.push_back(std::move(internet_)); }   // closes the router's port again
     if (window_) SDL_StopTextInput(window_);
     notice_ = why;
@@ -175,12 +227,16 @@ void Game::closeLink(const std::string& why) {
 }
 
 void Game::beginRound(const Link::Round& round) {
+    over_ = false;   // the host may have begun in the same moment as the settings were opened
+    cal_.step = Calibration::Off;
+    if (recording()) stopRecording();
     mode_ = round.setup.mode;
     me_ = link_->side();
     match_ = std::make_unique<Match>(song_, mode_, round.firstServer, round.setup.missLimit, round.setup.rising);
     match_->setPunishing(round.setup.punishing);
     match_->setSabotage(round.setup.sabotage);
     announced_ = 0;
+    twin_.reset();
     match_->setRemote(1 - me_);
     match_->setHide(hide_);
     theirs_ = {};
@@ -194,13 +250,20 @@ void Game::beginRound(const Link::Round& round) {
     }
     const unsigned seed = static_cast<unsigned>(SDL_GetTicksNS() / 1000);
     scene_.reset(mode_, seed, round.setup.easy);
+    twinCpu_.clear();
+    if (round.setup.twin) {   // match_ is then only asked about the song and its speed, as in beginTwin
+        twin_ = std::make_unique<Twin>(song_, round.firstServer);
+        twin_->setNetwork(1 - me_, link_->host(), hide_);
+        scene_.setPair(true);
+        if (computerHere()) twinCpu_.emplace_back(me_, seed, testCpu_ && !options_.lanCpu ? static_cast<Level>(level_) : options_.cpuMisses ? Level::Easy : Level::Perfect, 0.0);
+    }
     note_[0] = note_[1] = {};
     bursts_[0] = bursts_[1] = {};
     bot_.clear();
     nextBot_ = 0;
     cpu_.clear();
-    if (computerHere()) cpu_.emplace_back(me_, seed, options_.cpuMisses / 100.0, 0.0);
-    if (testCpu_ && !options_.lanCpu) cpu_.back().setLevel(static_cast<Level>(level_));   // TEST-CPU
+    if (computerHere() && !twin_) cpu_.emplace_back(me_, seed, options_.cpuMisses / 100.0, 0.0);
+    if (testCpu_ && !options_.lanCpu && !twin_) cpu_.back().setLevel(static_cast<Level>(level_));   // TEST-CPU
     logNet(text("match %u starts, %s: this PC has player %d%s, round trip %.0f ms", round.number, modeName(), me_ + 1, computerHere() ? ", played by the computer" : "", link_->roundTripMs()) + (match_->sabotage() ? ", sabotage on" : ""));
     net_ = {};
     shownRally_ = 0;
@@ -230,10 +293,11 @@ void Game::runLink(Uint64 now) {
     link_->update(now);
     if (options_.readyAfter > 0 && !link_->connected()) readyAt_ = now + static_cast<Uint64>(options_.readyAfter * 1e9);
     if (online_) findCode(now);
-    if (online_ && link_->connected()) {
+    runPretend(now);
+    if (link_->connected()) {
         readTexts();
         if (window_ && !writing_ && SDL_TextInputActive(window_)) SDL_StopTextInput(window_);
-        if (state_ != Playing) link_->setSetup(onlineSetup());
+        if (room_ && state_ != Playing) link_->setSetup(onlineSetup());
         if (state_ == Playing && link_->peerLeftRound() && !link_->ended()) {
             logNet(text("the other player went back to the lobby at beat %.1f: ", tick_ / 48) + netText());
             toLobby("The other player went back to the lobby.");
@@ -243,7 +307,7 @@ void Game::runLink(Uint64 now) {
             lobbyNotice_.clear();
         }
     }
-    if (computerHere() && state_ != Playing && link_->synced() && now > readyAt_) link_->setReady();
+    if (computerHere() && !over_ && state_ != Playing && link_->synced() && now > readyAt_) link_->setReady();
     if (link_->host() && state_ != Playing && link_->synced() && link_->ready() && link_->peerReady())
         link_->startRound(now + 1000000000, options_.lanCpu ? 1 : static_cast<int>(now / 1000 % 2));
     if (auto round = link_->takeRound()) beginRound(*round);
@@ -253,13 +317,13 @@ void Game::runLink(Uint64 now) {
     const double tick = sound_.tickAt(now), ms = song_.secondsPerTick * 1000 / match_->tempo().speed(tick);
     for (const Outcome& o : outcomes) {
         if (options_.sounds) std::printf("[HIDE DELAY: %s] beat %.2f: news, %s %s, due on beat %.2f\n", hideText().c_str(), tick / 48, o.button == Button::A ? "A" : "B", o.judge == Judge::Miss ? "MISS" : "hit", o.due / 48);
-        if (!match_->apply(o)) ++net_.refused;
+        if (!(twin_ ? twin_->apply(o) : match_->apply(o))) ++net_.refused;
         if (o.judge == Judge::Perfect || o.judge == Judge::Good) {
             const double late = (tick - o.tick) * ms;
             net_.sum += late;
             net_.worst = net_.count++ ? std::max(net_.worst, late) : late;
         }
-        flush();
+        twin_ ? flushTwin() : flush();
     }
     if (link_->ended() || state_ != Playing) return leaveIfEnded();   // after the last news has been counted
     if (!net_.lined && tick > -290) {   // nothing sounds yet: put our song exactly where the shared clock says
@@ -275,7 +339,8 @@ void Game::runLink(Uint64 now) {
     }
     // A computer partner may only act on the beat itself, as a person would.
     for (Cpu& c : cpu_) c.update(*match_, tick);
-    flush();
+    for (TwinCpu& c : twinCpu_) c.update(*twin_, tick, song_.endTick);
+    twin_ ? flushTwin() : flush();
 }
 
 void Game::reportNet() const {

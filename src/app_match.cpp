@@ -173,12 +173,14 @@ void Game::step(double tick, double seconds) {
         sound_.musicLevel(1);
         endSpeed_ = match_->speed();
         if (tick_ < song_.endTick || match_->missLimit()) sound_.fadeMusic(1.5);
-        if (link_) {
-            reportNet();
-            logNet("match finished: " + netText());
-            readyAt_ = SDL_GetTicksNS() + 4000000000ull;
-        }
+        if (link_) endNetRound();
     }
+}
+
+void Game::endNetRound() {
+    reportNet();
+    logNet("match finished: " + netText());
+    readyAt_ = SDL_GetTicksNS() + 4000000000ull;
 }
 
 // Training: a missed dot breaks up. When player 2 misses, so does the return player 1 was about to make.
@@ -263,7 +265,7 @@ void Game::hud() {
             if (mode_ == Mode::CoopTraining || (mode_ == Mode::CoopEasy && who == (me_ < 0 || link_ ? 1 : me_))) cueLane(who);
     }
     if (match_->sabotage()) sabotageSigns();
-    if (link_ && online_) voiceSigns(-405, 405, 221);
+    if (link_ && room_) voiceSigns(-405, 405, 221);
     else if (link_ && friendMuted_) label(405, 221, 1.0f, "FRIEND: MUTED (F3)", kGrey, 1);   // a LAN has no voice chat, but own voices
     if (link_ && net_.count && state_ == Playing)
         label(0, 221, 1.0f, text("SHOTS ARRIVE AFTER %.0f ms", net_.sum / net_.count), kGrey);
@@ -358,10 +360,10 @@ void Game::results() {
         }
     }
     if (link_) label(0, 58, 1.1f, text("Their shots came %.0f ms after the hit (at most %.0f)", net_.count ? net_.sum / net_.count : 0.0, net_.worst), kGrey);
-    if (link_ && duel(mode_)) label(0, 38, 1.1f, "HIDE DELAY: " + hideText() + (online_ ? "" : "  (UP / DOWN)"), kGrey);
-    if (link_ && link_->delayMs()) label(0, 78, 1.1f, text("PRETEND DELAY: %d ms EACH WAY  (in SETTINGS)", link_->delayMs()), kYellow);
+    if (link_ && duel(mode_)) label(0, 38, 1.1f, "HIDE DELAY: " + hideText(), kGrey);
+    if (link_ && link_->delayMs()) label(0, 78, 1.1f, text("PRETEND DELAY: %d ms EACH WAY", link_->delayMs()), kYellow);
     if (unread_) label(0, 78, 1.2f, unread_ == 1 ? "NEW MESSAGE IN THE LOBBY" : text("%d NEW MESSAGES IN THE LOBBY", unread_), kYellow);
-    label(0, 98, 1.2f, link_ && link_->ready() ? (online_ ? "WAITING FOR THE OTHER PLAYER    ESC: LOBBY" : "WAITING FOR THE OTHER PLAYER    ESC: LEAVE") : online_ ? "ENTER: PLAY AGAIN    ESC: LOBBY" : "ENTER: PLAY AGAIN    ESC: MENU", kWhite);
+    label(0, 98, 1.2f, link_ && link_->ready() ? (room_ ? "WAITING FOR THE OTHER PLAYER    ESC: LOBBY" : "WAITING FOR THE OTHER PLAYER    ESC: LEAVE") : room_ ? "ENTER: PLAY AGAIN    ESC: LOBBY" : "ENTER: PLAY AGAIN    ESC: MENU", kWhite);
 }
 
 void Game::report() const {

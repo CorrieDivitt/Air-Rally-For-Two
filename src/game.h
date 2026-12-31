@@ -121,6 +121,9 @@ struct Outcome {
     Button button = Button::A;
     Judge judge = Judge::Void;   // Void: nothing to hit
     double tick = 0, due = 0;
+    // Two shuttles only. 1 red, 2 blue, 3 both. The host also says who serves: + kServe, + kRight for player 2; due is then the serve's beat.
+    static constexpr int kServe = 4, kRight = 8;
+    int balls = 0;
 };
 
 // How to cover up that the other player's news comes late (competitive). Each level includes the ones before it.

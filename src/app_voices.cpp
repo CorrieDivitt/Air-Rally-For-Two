@@ -49,12 +49,13 @@ void Game::playClip(int clip) {
 void Game::deleteClip(int clip) {
     SDL_RemovePath(voiceFile(clip).c_str());
     own_[clip].clear();
+    shareVoices();
     notice_ = "DELETED. THE ORIGINAL SOUND IS USED AGAIN.";
 }
 
 void Game::startRecording(int clip) {
     notice_.clear();
-    if (realMicForbidden() || !recorder_.openMic()) { notice_ = "NO MICROPHONE WAS FOUND."; return; }
+    if (realMicForbidden() || !recorder_.openMic(microphone_)) { notice_ = "NO MICROPHONE WAS FOUND."; return; }
     rec_ = {};
     rec_.clip = clip;
     rec_.began = SDL_GetTicksNS();
@@ -91,6 +92,7 @@ void Game::runRecording(Uint64 now) {
     SDL_CreateDirectory(voicesDir().c_str());
     if (!SDL_SaveFile(voiceFile(which).c_str(), file.data(), file.size())) { notice_ = "THE RECORDING COULD NOT BE SAVED."; return; }
     own_[which] = clip;
+    shareVoices();
     notice_ = "RECORDED.";
     playClip(which);
 }
@@ -138,7 +140,6 @@ void Game::voicesMenu(const std::vector<Item>& items, int chosen) {
         }
     }
     label(0, 172, 1.1f, notice_.empty() ? items[chosen].help : notice_, notice_.empty() ? kWhite : kYellow);
-    label(0, 193, 1.0f, "Your clips are kept in the folder \"voices\" beside the game.", kGrey);
-    label(0, 212, 1.0f, "ARROWS: choose     ENTER: select     ESC: back", kGrey);
+    label(0, 206, 1.1f, "ARROWS: choose     ENTER: select     ESC: back", kGrey);
     if (recording()) recordingBox();
 }

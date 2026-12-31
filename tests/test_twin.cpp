@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <random>
 
 #include "../src/twin.h"
@@ -134,6 +135,50 @@ static void doubles(const Song& s) {
     }
 }
 
+// Two PCs, each with its own copy, hearing from each other after a random delay and in order. In the end both must have the same match.
+static void network(const Song& s, unsigned seed, Seen& seen) {
+    std::mt19937 rng(seed);
+    const auto roll = [&](int n) { return static_cast<int>(rng() % n); };
+    const int first = roll(2), hostSide = roll(2), most = seed % 4 * 9;   // ticks one way: up to 27, or 190 ms
+    Twin pc[2] = {Twin(s, first), Twin(s, first)};                       // by player
+    for (int who = 0; who < 2; ++who) pc[who].setNetwork(1 - who, who == hostSide, static_cast<Hide>(seed / 4 % 4));
+    struct News { double at; Outcome o; };
+    std::deque<News> on[2];   // on its way to this one
+    TwinCpu cpu[2] = {TwinCpu(0, seed, static_cast<Level>(seed / 16 % 5), 0), TwinCpu(1, seed + 9999, static_cast<Level>(seed / 16 % 5), 0)};
+    for (double t = -300; t < s.endTick + 100; t += 1) {
+        for (int who = 0; who < 2; ++who) {
+            Twin& m = pc[who];
+            while (!on[who].empty() && on[who].front().at <= t) {
+                CHECK(m.apply(on[who].front().o));
+                on[who].pop_front();
+            }
+            cpu[who].update(m, t, s.endTick);
+            if (!roll(3000)) m.press(who, roll(2) ? Button::A : Button::B, t);   // a stray one, or an early hit
+            const int alive = m.ball(0).alive + m.ball(1).alive;
+            m.update(t);
+            for (Outcome o : m.takeOutcomes()) {
+                const double at = std::max(t + (most ? roll(most) : 0), on[1 - who].empty() ? 0 : on[1 - who].back().at);
+                if (o.balls & Outcome::kServe) CHECK(who == hostSide && o.due - at > 3.5 * 48);   // in time for the whole count
+                else o.who = who;
+                on[1 - who].push_back({at, o});
+            }
+            for (const Event& e : m.takeEvents()) if (e.type == Event::Toss && m.ball(1 - e.ball).alive) ++seen.joins;
+            m.takeSounds();
+            if (alive == 2 && m.doubled(who)) ++seen.doubles;
+        }
+    }
+    for (int who = 0; who < 2; ++who) {
+        const Tally &a = pc[0].tally(who), &b = pc[1].tally(who);
+        CHECK(a.perfect == b.perfect && a.good == b.good && a.nearly == b.nearly && a.missed == b.missed);
+        CHECK(!pc[who].ball(0).alive && !pc[who].ball(1).alive && pc[who].finished());
+    }
+    CHECK(pc[0].totalHits() == pc[1].totalHits() && pc[0].winner() == pc[1].winner());
+    CHECK(pc[0].totalHits() > 20);   // the made-up song is short
+    ++seen.games;
+    seen.hits += pc[0].totalHits();
+    seen.misses += pc[0].misses(0) + pc[0].misses(1);
+}
+
 int main(int argc, char** argv) {
     std::vector<std::pair<const char*, Song>> songs{{"made-up song", madeUp()}};
     if (argc > 1) {
@@ -150,6 +195,10 @@ int main(int argc, char** argv) {
                         name, perfect ? "perfect play" : "random play", seen.games, seen.hits, seen.misses, seen.doubles, seen.splits, seen.joins, seen.both, seen.neighbours);
             CHECK(seen.doubles > 0 && seen.joins > 0 && seen.neighbours > 0);
         }
+        Seen net;
+        for (unsigned seed = 0; seed < 2000; ++seed) network(s, seed, net);
+        std::printf("%s, two PCs: %lld games, %lld hits, %lld misses, %lld joins\n", name, net.games, net.hits, net.misses, net.joins);
+        CHECK(net.joins > 0 && net.doubles > 0);
         for (int level = 0; level < 5; ++level) {   // the computer against itself
             long long misses = 0, hits = 0;
             for (unsigned seed = 0; seed < 100; ++seed) {

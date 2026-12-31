@@ -54,13 +54,22 @@ void Game::runBot(double tickNow, Uint64 now) {
 
 // Tests: the host picks CHALLENGE in the online lobby, plays, goes back, picks CO-OP MEMORY and plays again.
 void Game::lobbyTour() {
-    const bool there = inOnlineLobby() && !link_->ready() && !computerHere() && SDL_GetTicksNS() > readyAt_ + 1500000000ull;
+    const bool there = inLobby() && !link_->ready() && !computerHere() && SDL_GetTicksNS() > readyAt_ + 1500000000ull;
     const bool playing = state_ == Playing && tick_ > 6 * 48;
     if (tourStep_ % 2 ? !playing : !there) return;
     const auto key = [&](SDL_Scancode s) { SDL_Event e{}; e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = s; handle(e); };
     if (tourStep_ % 2) {
-        if (tourStep_ == 3) { reportNet(); quit_ = true; return; }
+        if (tourStep_ == 3) reportNet();
         key(SDL_SCANCODE_ESCAPE);
+        if (tourStep_ == 3) {   // the other player goes while the settings are open: they stay open, and the news waits behind them
+            key(SDL_SCANCODE_F1);
+            closeLink("GONE");
+            const bool stays = state_ == Menu && page_ == Settings && !link_;
+            key(SDL_SCANCODE_ESCAPE);
+            std::printf("settings over a lost lobby: %s\n", stays && page_ == Online && notice_ == "GONE" ? "right" : "WRONG");
+            quit_ = true;
+            return;
+        }
     } else {
         if (!tourStep_ && !tourSaid_) {
             tourSaid_ = true;
@@ -82,6 +91,18 @@ void Game::lobbyTour() {
             for (const Said& m : chat_) std::printf("chat %s: %s\n", m.mine ? "sent" : "received", m.text.c_str());
             key(SDL_SCANCODE_ESCAPE);
         }
+        if (!tourStep_) {   // the settings, over the lobby
+            link_->setReady();
+            key(SDL_SCANCODE_F1);
+            const bool open = over_ && page_ == Settings && !link_->ready() && !inLobby() && !typing();
+            drawAndSnap("/lobby_settings.png");
+            key(SDL_SCANCODE_RETURN);
+            const bool deeper = page_ == Calibrate;
+            key(SDL_SCANCODE_ESCAPE);
+            const bool back = over_ && page_ == Settings;
+            key(SDL_SCANCODE_ESCAPE);
+            std::printf("settings over the lobby: %s\n", open && deeper && back && inLobby() && !link_->ended() ? "right" : "WRONG");
+        }
         key(SDL_SCANCODE_DOWN);
         for (int i = 0; i < (tourStep_ ? 3 : 1); ++i) key(SDL_SCANCODE_RIGHT);
         drawAndSnap(tourStep_ ? "/lobby_2.png" : "/lobby_1.png");
@@ -95,16 +116,129 @@ void Game::lobbyTour() {
 void Game::restartTest() {
     const int now = state_ == Menu ? 1 : state_ == Lobby && link_->synced() ? 2 : state_ == Playing && tick_ > 960 ? 3 : 0;
     if (!now || now == restartStep_) return;
+    const bool over = restartStep_ == 3;
     restartStep_ = now;
     std::printf("%.1f s: step %d, player %d, host %d\n", SDL_GetTicksNS() / 1e9, now, me_ + 1, link_ ? link_->host() : -1);
     std::fflush(stdout);
     if (now == 3) std::printf("beat %.1f as player %d, rival hits %d, easy course %d, restarts left %d\n", tick_ / 48, me_ + 1, net_.count, scene_.clearView(), options_.restarts);
     if (now == 3 && options_.restarts-- == 0) { quit_ = true; return; }
-    if (now == 1) { page_ = Lan; choice_[Lan] = options_.restarts % 2 ? 4 : 0; }   // join, host, join...
+    if (now == 1) { page_ = Lan; choice_[Lan] = options_.restarts % 2 ? 0 : 1; }   // join, host, join...
+    if (now == 2 && over) return back();   // from the match to the lobby, and on to the menu
     SDL_Event e{};
     e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     e.gbutton.button = SDL_GAMEPAD_BUTTON_START;
     SDL_PushEvent(&e);
+}
+
+// Tests: SIMULATED PLAYER, through the menus: lan-host, lan-join, online-host or online-join.
+void Game::pretendTest() {
+    static int step = 0;
+    const auto open = [&](Page p, int row) { openPage(p); choice_[p] = row; accept(); };
+    if (step == 0) {
+        pretend_ = true;
+        const std::string& h = options_.pretend;
+        if (h == "lan-host") open(Lan, 0);
+        else if (h == "lan-join") open(Lan, 1);
+        else if (h == "online-host") open(Online, 0);
+        else open(EnterCode, static_cast<int>(!lastCode_.empty()));
+        step = 1;
+    } else if (step == 1 && inLobby() && link_->peerReady()) {
+        drawAndSnap(("/pretend_" + options_.pretend + ".png").c_str());
+        accept();
+        step = 2;
+    } else if (step == 2 && state_ == Playing && tick_ > 20 * 48) {
+        std::printf("%s: in the lobby and on beat 20, %d shots arrived\n", options_.pretend.c_str(), net_.count);
+        quit_ = true;
+    }
+}
+
+// Tests: the controls menu, through the real events of two pretend gamepads. "check" only shows what the settings file brought back.
+void Game::controlsTest() {
+    static size_t step = 0;
+    static Uint64 last = 0;
+    static SDL_JoystickID ids[2] = {};
+    static int wrong = 0;
+    const Uint64 now = SDL_GetTicksNS();
+    if (now - last < 120000000) return;   // a step at a time, so that the events arrive in between
+    last = now;
+    const auto key = [&](SDL_Scancode s) { SDL_Event e{}; e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = s; handle(e); };
+    const auto attach = [&](int n) {
+        SDL_VirtualJoystickDesc d;
+        SDL_INIT_INTERFACE(&d);
+        d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        d.vendor_id = n ? 0x054c : 0x045e;
+        d.product_id = n ? 0x0ce6 : 0x02ea;
+        d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        d.name = n ? "DualSense Wireless Controller" : "Xbox One Controller";
+        ids[n] = SDL_AttachVirtualJoystick(&d);
+    };
+    const auto stick = [&](int n) { return SDL_GetJoystickFromID(ids[n]); };
+    const auto button = [&](int n, int b, bool down) { SDL_SetJoystickVirtualButton(stick(n), b, down); };
+    const auto trigger = [&](int n, Sint16 v) { SDL_SetJoystickVirtualAxis(stick(n), SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, v); };
+    const auto check = [&](const char* what, bool ok) { std::printf("%s: %s\n", what, ok ? "right" : "WRONG"); std::fflush(stdout); wrong += !ok; };
+    const auto hit = [&](SDL_Scancode s, int who, Button b) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.scancode = s;
+        int w = -2;
+        Button x{};
+        return hitOf(e, w, x) && w == who && x == b;
+    };
+    const auto padHit = [&](int n, int b, int who, Button want) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        e.gbutton.which = ids[n];
+        e.gbutton.button = static_cast<Uint8>(b);
+        int w = -2;
+        Button x{};
+        return hitOf(e, w, x) && w == who && x == want;
+    };
+    const bool again = options_.controls == "check";
+    const std::vector<std::function<void()>> steps = {
+        [&] { attach(0); attach(1); },
+        [&] { check("two gamepads", pads_.size() == 2 && SDL_GetGamepadType(pads_[1]) == SDL_GAMEPAD_TYPE_PS5); if (again) { check("kept", deviceText(0).find("DUALSENSE") == 0 && deviceText(1) == "AUTO" && padOf_[0][0][0] == kRightTrigger && hit(SDL_SCANCODE_Q, 1, Button::A) && hit(SDL_SCANCODE_COMMA, 1, Button::B) && hit(SDL_SCANCODE_X, 1, Button::A)); quit_ = true; } },
+        [&] {
+            check("automatic", padHit(0, SDL_GAMEPAD_BUTTON_SOUTH, 0, Button::A) && padHit(1, SDL_GAMEPAD_BUTTON_WEST, 1, Button::A) && padHit(1, SDL_GAMEPAD_BUTTON_NORTH, 1, Button::B) && hit(SDL_SCANCODE_Z, 0, Button::A) && hit(SDL_SCANCODE_KP_2, 1, Button::B));
+            openPage(Controls);
+            choice_[Controls] = 0;
+            for (int i = 0; i < 3; ++i) key(SDL_SCANCODE_RIGHT);   // auto, keyboard, Xbox, DualSense
+            check("chosen", padHit(1, SDL_GAMEPAD_BUTTON_SOUTH, 0, Button::A) && padHit(0, SDL_GAMEPAD_BUTTON_SOUTH, 1, Button::A) && hit(SDL_SCANCODE_Z, 1, Button::A));   // whoever plays with a gamepad leaves the keys
+            drawAndSnap("/controls.png");
+            choice_[Controls] = 2;
+            key(SDL_SCANCODE_RETURN);
+            choice_[Buttons] = 4;
+            key(SDL_SCANCODE_RETURN);
+            drawAndSnap("/buttons_ask.png");
+        },
+        [&] { trigger(1, -32768); },
+        [&] { trigger(1, 30000); },
+        [&] { trigger(1, -32768); check("a trigger", page_ == Buttons && asking_ < 0 && padOf_[0][0][0] == kRightTrigger && padHit(1, kRightTrigger, 0, Button::A) && !padHit(1, SDL_GAMEPAD_BUTTON_SOUTH, 0, Button::A)); },
+        [&] { choice_[Buttons] = 6; key(SDL_SCANCODE_RETURN); button(1, SDL_GAMEPAD_BUTTON_NORTH, true); },   // B's first, taken from B's second
+        [&] { button(1, SDL_GAMEPAD_BUTTON_NORTH, false); check("two of one shot swapped", padOf_[0][1][0] == SDL_GAMEPAD_BUTTON_NORTH && padOf_[0][1][1] == SDL_GAMEPAD_BUTTON_EAST); },
+        [&] {
+            choice_[Buttons] = 0; key(SDL_SCANCODE_RETURN); key(SDL_SCANCODE_Q);
+            choice_[Buttons] = 2; key(SDL_SCANCODE_RETURN); key(SDL_SCANCODE_COMMA);   // the other player's A: they get X for it
+            check("a key of the other player", keyOf_[0][1][0] == SDL_SCANCODE_COMMA && keyOf_[1][0][0] == SDL_SCANCODE_X && keyOf_[0][0][0] == SDL_SCANCODE_Q);
+            choice_[Buttons] = 3; key(SDL_SCANCODE_RETURN); key(SDL_SCANCODE_Q);
+            check("no shot without a key", keyOf_[0][0][0] == SDL_SCANCODE_Q && !keyOf_[0][1][1]);
+            choice_[Buttons] = 0; key(SDL_SCANCODE_RETURN); key(SDL_SCANCODE_F1); check("a key of the game", asking_ == 0); key(SDL_SCANCODE_ESCAPE);
+            choice_[Buttons] = 1; key(SDL_SCANCODE_DELETE);
+            check("cancelled and cleared", asking_ < 0 && page_ == Buttons && keyOf_[0][0][0] == SDL_SCANCODE_Q && !keyOf_[0][0][1]);
+            drawAndSnap("/buttons.png");
+        },
+        [&] {   // in a match
+            Play p;
+            p.mode = Mode::Versus;
+            solo_ = false;
+            begin(p);
+        },
+        [&] { button(0, SDL_GAMEPAD_BUTTON_SOUTH, true); trigger(1, 30000); },
+        [&] { check("still playing", state_ == Playing); button(0, SDL_GAMEPAD_BUTTON_START, true); },
+        [&] { check("start leaves", state_ == Menu); SDL_DetachVirtualJoystick(ids[1]); },
+        [&] { check("unplugged", pads_.size() == 1 && deviceText(0) == "GAMEPAD NOT CONNECTED" && hit(SDL_SCANCODE_Q, 0, Button::A) && padHit(0, kRightTrigger, 0, Button::A)); attach(1); },
+        [&] { check("back again", pads_.size() == 2 && padHit(1, kRightTrigger, 0, Button::A)); std::printf("controls: %d wrong\n", wrong); quit_ = true; }};
+    if (step < steps.size() && !quit_) steps[step++]();
 }
 
 // Tests: keep a picture of what has just been drawn.
@@ -171,8 +305,12 @@ void Game::showMenuShot(SDL_Surface* target) {
     for (int i = 0; i < kPages; ++i) {
         page_ = static_cast<Page>(i);
         choice_[i] = i == Couch ? 5 : i == Single ? 3 : 0;
-        render();
-        SDL_RenderPresent(r_);
-        SDL_SavePNG(target, text("%s/menu_%d.png", options_.shots.c_str(), i).c_str());
+        for (int k = 0; k < (i == ModePage ? 2 * kOnlineModes : 1); ++k) {   // every mode, alone and for two
+            pick_ = k / 2;
+            solo_ = k % 2 == 0;
+            render();
+            SDL_RenderPresent(r_);
+            SDL_SavePNG(target, (i == ModePage ? text("%s/menu_mode_%02d.png", options_.shots.c_str(), k) : text("%s/menu_%d.png", options_.shots.c_str(), i)).c_str());
+        }
     }
 }

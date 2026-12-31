@@ -51,10 +51,9 @@ void Game::calibrationKey(const SDL_Event& e) {
     const bool start = b == SDL_GAMEPAD_BUTTON_START;
     if (s == SDL_SCANCODE_ESCAPE || b == SDL_GAMEPAD_BUTTON_BACK || (start && cal_.step == Calibration::Tap)) return endCalibration(false);
     if (cal_.step == Calibration::Tap) {
-        const bool hit = s == SDL_SCANCODE_Z || s == SDL_SCANCODE_X || s == SDL_SCANCODE_SPACE || s == SDL_SCANCODE_COMMA || s == SDL_SCANCODE_PERIOD ||
-                         s == SDL_SCANCODE_KP_1 || s == SDL_SCANCODE_KP_2 || s == SDL_SCANCODE_RETURN || s == SDL_SCANCODE_KP_ENTER ||
-                         b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_WEST;
-        if (!hit) return;
+        int who = 0;
+        Button button{};
+        if (!hitOf(e, who, button) && s != SDL_SCANCODE_RETURN && s != SDL_SCANCODE_KP_ENTER) return;
         cal_.tapped = sound_.tickAt(key ? e.key.timestamp : e.gbutton.timestamp);
         cal_.taps.press(cal_.tapped);
         return;

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Make the version for other players: build/friends/Air Rally.zip, everything included except the disc.
+"""Make the version for other players: build/release/Air Rally.zip, everything included except the disc.
 
     python packaging/pack.py --nodtool PATH
 
-Python and ffmpeg (with Rubber Band) are taken from this PC. Every file that goes in is named here, so nothing from a disc can.
+Python and ffmpeg (with Rubber Band) are taken from this PC; Pillow draws the icon. Every file that goes in is named here, so nothing from a disc can.
 """
 
 import argparse
@@ -16,11 +16,14 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "packaging"))
 from airrally import disc, tempo  # noqa: E402
+import icon  # noqa: E402
 
 LEAVE_OUT = {"test", "idlelib", "tkinter", "ensurepip", "site-packages", "turtledemo", "pydoc_data", "venv", "__pycache__", "unittest", "sqlite3", "curses"}
 PARTS = ["_bz2.pyd", "_ctypes.pyd", "_hashlib.pyd", "_lzma.pyd", "_socket.pyd", "_ssl.pyd", "_wmi.pyd", "_zstd.pyd", "select.pyd", "unicodedata.pyd",
          "libcrypto-3.dll", "libssl-3.dll", "libffi-8.dll", "zlib1.dll"]
+LAUNCHER, START = ["launcher.ps1", "core.ps1", "window.xaml"], "Start Air Rally.cmd"
 FORBIDDEN = {".iso", ".rvz", ".wbfs", ".dol", ".szs", ".brsar", ".wav", ".png", ".raw", ".json", ".dtm", ".sav"}
 
 
@@ -46,8 +49,9 @@ def python(folder):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodtool", required=True)
+    ap.add_argument("--out", default=os.path.join(ROOT, "build", "release"))
     args = ap.parse_args()
-    out = os.path.join(ROOT, "build", "friends")
+    out = os.path.abspath(args.out)
     top = os.path.join(out, "Air Rally")
     shutil.rmtree(top, ignore_errors=True)
     tools, licences = os.path.join(top, "tools"), os.path.join(top, "licences")
@@ -72,7 +76,14 @@ def main():
     for f in sorted(os.listdir(os.path.join(ROOT, "airrally"))):
         if f.endswith(".py"):
             shutil.copy2(os.path.join(ROOT, "airrally", f), os.path.join(tools, "airrally"))
-    shutil.copy2(os.path.join(ROOT, "packaging", "setup.py"), tools)
+    for f in ("setup.py", "look.py"):
+        shutil.copy2(os.path.join(ROOT, "packaging", f), tools)
+    os.makedirs(os.path.join(top, "launcher"))
+    for f in LAUNCHER:
+        shutil.copy2(os.path.join(ROOT, "launcher", f), os.path.join(top, "launcher"))
+    icon.draw(os.path.join(top, "launcher", "icon.ico"))
+    shutil.copy2(os.path.join(ROOT, "launcher", START), top)
+    shutil.copy2(os.path.join(ROOT, "launcher", "NOTICES.md"), os.path.join(licences, "launcher.txt"))
     shutil.copy2(os.path.join(ROOT, "build", "cmake", "Release", "Air Rally.exe"), top)
     shutil.copy2(os.path.join(ROOT, "packaging", "READ ME FIRST.txt"), top)
     shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(licences, "air-rally.txt"))

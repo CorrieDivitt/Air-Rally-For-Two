@@ -17,7 +17,7 @@
 
 namespace {
 constexpr uint32_t kMagic = 0x50325241;   // "AR2P"
-constexpr uint8_t kVersion = 20;
+constexpr uint8_t kVersion = 22;
 enum Type : uint8_t { Hello, Offer, Session, Bye, Voice, Clip, ClipAck };
 constexpr uint64_t kGreetEvery = 250000000, kSendEvery = 20000000, kTimeout = 10000000000;
 constexpr size_t kMostOutcomes = 16, kMostHeld = 4096;
@@ -151,15 +151,15 @@ void Link::sendSession(uint64_t now) {
     w.put(now); w.put(peerSent_); w.put(peerSent_ ? now - peerSentAt_ : uint64_t(0));
     w.put(static_cast<uint16_t>(ownDelay_)); w.put(static_cast<uint16_t>(lastDelay_));
     w.put(tick_);
-    w.put(ready_); w.put(revision_); w.put(left_);
+    w.put(ready_); w.put(revision_); w.put(left_); w.put(clipSet_);
     w.put(round_.number); w.put(roundStartHost_);
-    w.put(static_cast<uint8_t>(setup_.mode)); w.put(static_cast<uint8_t>(setup_.easy)); w.put(static_cast<uint8_t>(round_.firstServer)); w.put(static_cast<uint8_t>(setup_.missLimit)); w.put(static_cast<uint8_t>(setup_.rising)); w.put(static_cast<uint8_t>(setup_.hostSide)); w.put(static_cast<uint8_t>(setup_.punishing)); w.put(static_cast<uint8_t>(setup_.sabotage));
+    w.put(static_cast<uint8_t>(setup_.mode)); w.put(static_cast<uint8_t>(setup_.easy)); w.put(static_cast<uint8_t>(round_.firstServer)); w.put(static_cast<uint8_t>(setup_.missLimit)); w.put(static_cast<uint8_t>(setup_.rising)); w.put(static_cast<uint8_t>(setup_.hostSide)); w.put(static_cast<uint8_t>(setup_.punishing)); w.put(static_cast<uint8_t>(setup_.sabotage)); w.put(static_cast<uint8_t>(setup_.twin));
     w.put(received_);
     const size_t n = std::min(kMostOutcomes, out_.size() - confirmed_);
     w.put(confirmed_); w.put(static_cast<uint8_t>(n));
     for (size_t i = 0; i < n; ++i) {
         const Outcome& o = out_[confirmed_ + i];
-        w.put(static_cast<uint8_t>(o.button)); w.put(static_cast<uint8_t>(o.judge)); w.put(o.tick); w.put(o.due);
+        w.put(static_cast<uint8_t>(o.button)); w.put(static_cast<uint8_t>(o.judge)); w.put(o.tick); w.put(o.due); w.put(static_cast<uint8_t>(o.balls));
     }
     w.put(heard_); w.put(heardByThem_);
     const std::string text = heardByThem_ < said_.size() ? said_[heardByThem_] : "";   // the oldest one they do not have yet
@@ -179,6 +179,13 @@ void Link::sendVoice(const VoiceFrame& f) {
 void Link::send(const Outcome& o, uint64_t now) {
     out_.push_back(o);
     if (connected_) sendSession(now);
+}
+
+void Link::offerClips(std::vector<uint8_t> block) {
+    if (block.size() > kMostClipBlock || block == clips_) return;
+    clips_ = std::move(block);
+    ++clipSet_;
+    clipAcked_ = clipNext_ = 0;
 }
 
 void Link::setSetup(const Setup& s) {
@@ -286,15 +293,18 @@ void Link::receive(const Address& from, const std::vector<uint8_t>& packet, uint
         return;
     }
     if (type == Clip) {
-        theirs_.put(plain->data(), plain->size());
+        if (plain->empty() || plain->front() != theirClipSet_) return;   // an old one, or one that is not announced yet
+        theirs_.put(plain->data() + 1, plain->size() - 1);
         Writer w;
+        w.put(theirClipSet_);
         w.put(theirs_.got());
         transmitSealed(ClipAck, w.data);   // also for a repeated piece: the last answer may have been lost
         return;
     }
     if (type == ClipAck) {
+        const uint8_t set = r.get<uint8_t>();
         const uint16_t got = r.get<uint16_t>();
-        if (r.ok && got > clipAcked_ && got <= clipPieces(clips_.size())) {
+        if (r.ok && set == clipSet_ && got > clipAcked_ && got <= clipPieces(clips_.size())) {
             clipAcked_ = got;
             clipNext_ = std::max(clipNext_, got);
         }
@@ -306,10 +316,11 @@ void Link::receive(const Address& from, const std::vector<uint8_t>& packet, uint
     const int delay = r.get<uint16_t>(), delayInUse = r.get<uint16_t>();
     const double tick = r.get<double>();
     const uint32_t ready = r.get<uint32_t>(), revision = r.get<uint32_t>(), left = r.get<uint32_t>();
+    const uint8_t clipSet = r.get<uint8_t>();
     Round round;
     round.number = r.get<uint32_t>();
     const uint64_t startHost = r.get<uint64_t>();
-    const uint8_t mode = r.get<uint8_t>(), easy = r.get<uint8_t>(), server = r.get<uint8_t>(), limit = r.get<uint8_t>(), rising = r.get<uint8_t>(), hostSide = r.get<uint8_t>(), punishing = r.get<uint8_t>(), sabotage = r.get<uint8_t>();
+    const uint8_t mode = r.get<uint8_t>(), easy = r.get<uint8_t>(), server = r.get<uint8_t>(), limit = r.get<uint8_t>(), rising = r.get<uint8_t>(), hostSide = r.get<uint8_t>(), punishing = r.get<uint8_t>(), sabotage = r.get<uint8_t>(), twin = r.get<uint8_t>();
     const uint32_t confirmed = r.get<uint32_t>(), first = r.get<uint32_t>();
     const uint8_t n = r.get<uint8_t>();
     std::vector<Outcome> list;
@@ -318,7 +329,8 @@ void Link::receive(const Address& from, const std::vector<uint8_t>& packet, uint
         const uint8_t button = r.get<uint8_t>(), judge = r.get<uint8_t>();
         o.tick = r.get<double>();
         o.due = r.get<double>();
-        if (button > 1 || judge > static_cast<uint8_t>(Judge::Void) || !(std::abs(o.tick) < 1e8) || !(std::abs(o.due) < 1e8)) return;
+        o.balls = r.get<uint8_t>();
+        if (button > 1 || o.balls > 15 || judge > static_cast<uint8_t>(Judge::Void) || !(std::abs(o.tick) < 1e8) || !(std::abs(o.due) < 1e8)) return;
         o.button = static_cast<Button>(button);
         o.judge = static_cast<Judge>(judge);
         list.push_back(o);
@@ -337,7 +349,7 @@ void Link::receive(const Address& from, const std::vector<uint8_t>& packet, uint
             ready_ = 0;
             changed_ = true;
         }
-        setup_ = {static_cast<Mode>(mode), easy != 0, limit, rising != 0, hostSide, punishing != 0, sabotage != 0};
+        setup_ = {static_cast<Mode>(mode), easy != 0, limit, rising != 0, hostSide, punishing != 0, sabotage != 0, twin != 0};
     }
     for (Outcome& o : list) o.who = 1 - side();
 
@@ -355,6 +367,7 @@ void Link::receive(const Address& from, const std::vector<uint8_t>& packet, uint
         peerReady_ = ready;
         peerRevision_ = revision;
         peerLeft_ = left;
+        if (clipSet != theirClipSet_) { theirClipSet_ = clipSet; theirs_ = {}; }
     }
     if (delayInUse != lastDelay_) {   // only one side holds things up yet: the clock would be read wrong
         samples_.clear();
@@ -445,7 +458,9 @@ void Link::update(uint64_t now) {
     if (!holdClips_ && clipAcked_ < pieces && now - clipSent_ >= kClipEvery) {   // a few ahead of the answers, then again from the last
         clipSent_ = now;
         for (int i = 0; i < kClipBurst; ++i) {   // a few at once: a slow picture must not make this slow
-            transmitSealed(Clip, clipPiece(clips_, clipNext_));
+            std::vector<uint8_t> piece = clipPiece(clips_, clipNext_);
+            piece.insert(piece.begin(), clipSet_);
+            transmitSealed(Clip, piece);
             if (++clipNext_ >= std::min<int>(pieces, clipAcked_ + kClipWindow)) clipNext_ = clipAcked_;
         }
     }

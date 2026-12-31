@@ -183,7 +183,7 @@ int main() {
         b.setReady();
         run(50);
         CHECK(a.peerReady());
-        const Link::Setup other{Mode::CoopMemory, true, 0, true, 1, true, true};
+        const Link::Setup other{Mode::CoopMemory, true, 0, true, 1, true, true, true};
         a.setSetup(other);
         CHECK(!a.peerReady());          // not for this match
         a.setReady();
@@ -197,6 +197,10 @@ int main() {
         a.startRound(t + 1000000000, 0);
         run(50);
         CHECK(a.takeRound().has_value());
+        a.send({0, Button::B, Judge::Void, 5, 480, 2 | Outcome::kServe | Outcome::kRight}, t);   // two shuttles: which one, and who serves
+        run(50);
+        const auto news = b.takeOutcomes();
+        CHECK(news.size() == 1 && news[0].balls == 14 && news[0].due == 480);
         const auto r = b.takeRound();
         CHECK(r && r->setup == other && !b.peerLeftRound() && !a.ready() && !b.ready());
         b.leaveRound();
@@ -331,6 +335,23 @@ int main() {
         for (; t < 6000000000ull && !(a.clipsDelivered() && b.clipsDelivered()); t += 1000000) { a.update(t); b.update(t); }
         CHECK(a.clipsDelivered() && b.clipsDelivered() && a.theirClips() && b.theirClips() && !a.ended() && !b.ended());
         if (a.theirClips() && b.theirClips()) CHECK((*b.theirClips())[1].size() == kClipMost[kSlowClip] && (*a.theirClips())[0].size() == 400 && (*a.theirClips())[1].empty());
+        // recorded again while connected: the new ones take the place of the old, and none at all brings the original sounds back
+        const auto pass = [&](uint64_t ns) { for (const uint64_t end = t + ns; t < end; t += 1000000) { a.update(t); b.update(t); } };
+        ClipSet other; other[1] = ClipSamples(800, 1000);
+        b.offerClips(packClips(other));
+        CHECK(!b.clipsDelivered());
+        pass(20000000);
+        b.offerClips(block);                                          // changed again halfway
+        a.offerClips({});
+        pass(6000000000);
+        CHECK(a.clipsDelivered() && b.clipsDelivered() && !b.theirClips() && a.theirClips() && (*a.theirClips())[2].size() == kClipMost[2]);
+        b.offerClips(packClips(other));
+        pass(3000000000);
+        CHECK(b.clipsDelivered() && a.theirClips() && (*a.theirClips())[1].size() == 800 && (*a.theirClips())[2].empty());
+        a.setReady(); pass(500000000);
+        CHECK(b.peerReady());
+        a.notReady(); pass(500000000);                                // went to the settings
+        CHECK(!b.peerReady() && !a.ready());
     }
     {   // sealing
         KeyPair a, b, c;

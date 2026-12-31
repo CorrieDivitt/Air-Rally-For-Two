@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// TRIAL: two shuttles at once, red and blue. Its own rules, apart from Match; same timing windows, A fast (1 beat), B slow (2).
+// Two shuttles at once, red and blue. Its own rules, apart from Match; same timing windows, A fast (1 beat), B slow (2).
 // Every shuttle that is in play has one player and one beat. Two for the same player on the same beat are one press, which
 // sends them off one fast and one slow, so that they arrive a beat apart again.
 #pragma once
@@ -18,6 +18,12 @@ public:
 
     // speed: how fast the song is played; the rules count in ticks and only the slow shot's call needs to know.
     Twin(const Song& song, int firstServer, double speed = 1);
+
+    // Over a network. Each PC judges its own player and tells the other which shuttles that was; so every shuttle has one judge at
+    // a time. What depends on both players, the serves and when the second shuttle joins, is decided by the host alone.
+    void setNetwork(int remote, bool host, Hide hide) { remote_ = remote; host_ = host; hide_ = hide; }
+    bool apply(const Outcome& o);            // from the other PC. false: it does not fit our copy of the match
+    std::vector<Outcome> takeOutcomes() { return std::exchange(outcomes_, {}); }
 
     void press(int who, Button button, double tick);
     void update(double tick);
@@ -38,13 +44,24 @@ public:
 
 private:
     Judge judge(int who, double due, double tick) const;
-    void hit(int who, Button button, Judge j, double due, double tick);
-    void fail(int who, Judge j, double due, double tick);
+    int comingTo(int who, double due) const;                  // which shuttles, as in Outcome
+    void resolve(const Outcome& o);
+    void hit(const Outcome& o);
+    void fail(const Outcome& o);
+    void whiff(int who, double tick);
+    void guess();
+    double serveDelay() const { return kServeDelay + (remote_ < 0 ? 0 : kBeat); }   // a beat more, for the news to get there before the count
     void serve(int ball, int who, double due);
+    void place(int ball, int who, double due);
     void join(double from);
     void sound(int id, double tick, double volume = 1) { sounds_.push_back({id, tick, volume}); }
 
     const Song& song_;
+    int remote_ = -1;
+    bool host_ = false;
+    Hide hide_ = Hide::Off;
+    double guessed_[2] = {-1e9, -1e9};       // for each shuttle: the hit that has been heard before its news came
+    std::vector<Outcome> outcomes_;
     double speed_, lastHit_, now_ = -1e9;
     bool finished_ = false;
     Ball balls_[2];
@@ -59,7 +76,7 @@ private:
 // The computer, with the skill levels of the other modes. It decides once for each beat it has to hit on.
 class TwinCpu {
 public:
-    TwinCpu(int who, unsigned seed, Level level);
+    TwinCpu(int who, unsigned seed, Level level, double ahead = 6);   // ahead: how long before the beat it acts, in ticks
     void update(Twin& twin, double tick, double songEnd);
 
 private:
@@ -69,7 +86,7 @@ private:
     int who_;
     Level level_;
     std::mt19937 random_;
-    double share_ = 0, missAt_ = -1, decided_ = -1e9;
+    double ahead_, share_ = 0, missAt_ = -1, decided_ = -1e9;
     int shots_ = 0, missed_ = 0, left_ = 0;
     Button button_ = Button::B;
 };

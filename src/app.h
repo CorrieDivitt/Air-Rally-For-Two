@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -35,7 +36,7 @@ struct Options {
     int side = 1;
     int speed = 50;                  // tests: of the two-shuttle trial, percent
     double shiftMs = 0, until = 1e9;
-    int dropP1 = -1, dropP2 = -1, restarts = -1, hide = 3, cpuMisses = 12, limit = 0, level = 1, early = 0;
+    int dropP1 = -1, dropP2 = -1, restarts = -1, hide = -1, cpuMisses = 12, limit = 0, level = 1, early = 0;
     bool lanHost = false, lanJoin = false, lanCpu = false, lanAny = false;
     std::vector<std::string> peers;
     int netDelay = 0;
@@ -53,6 +54,9 @@ struct Options {
     std::string voices;              // tests: another folder for the own voices
     bool ownOnly = false;            // tests: HEAR THE OTHER PLAYER'S VOICES off
     bool recordVoices = false;       // tests: record all three from the pretend microphone and quit
+    std::string open;                // the page to start on, for the launcher
+    std::string pretend;             // tests: which way to meet the simulated player
+    std::string controls;            // tests: the controls menu with two pretend gamepads
     double readyAfter = 0;           // tests: the computer says "ready" this many seconds after the connection
 };
 
@@ -70,12 +74,14 @@ public:
     Game(SDL_Window* window, SDL_Renderer* renderer, const Options& o)
         : window_(window), r_(renderer), options_(o), chart_(Json::load(o.data + "/chart.json")),
           sceneData_(Json::load(o.data + "/scene.json")), song_(Song::load(chart_, sceneData_)),
-          scene_(renderer, o.data, sceneData_, song_) {}
+          scene_(renderer, o.data, sceneData_, song_) { normalButtons(0); normalButtons(1); }
+    ~Game() { endPretend(); }
 
     // ---- drawing helpers; positions in the picture's own units, 0,0 in the middle
     static size_t letters(const std::string& s) { return std::count_if(s.begin(), s.end(), [](char c) { return (c & 0xC0) != 0x80; }); }
     static std::string cleanText(const std::string& s, size_t most);
     void label(float x, float y, float size, const std::string& s, SDL_Color c, int align = 0, bool shadow = true);
+    void fitted(float x, float y, float size, float width, const std::string& s, SDL_Color c, int align = 0, bool shadow = true) { label(x, y, std::min(size, width / (8.0f * std::max<size_t>(1, letters(s)))), s, c, align, shadow); }   // smaller where it would be too wide
     void panel(float x, float y, float w, float h, Uint8 alpha);
     void disc(float x, float y, float rx, float ry, SDL_Color c);
 
@@ -87,33 +93,35 @@ public:
         int me = -1;                 // the only person's side (0 = Baxter, left; 1 = Forthington, right), or -1 for two people
         int missLimit = 0;           // above 0: a challenge
         bool rising = false, easyCourse = false, punishing = false, sabotage = false;
-        bool twin = false;           // TRIAL: two shuttles
+        bool twin = false;           // two shuttles
     };
     struct Burst { double tick = -1e9, ahead = 0; Shot shot = Shot::Fast; bool cancelled = false; };   // ahead: ticks it still had to go
     void begin(const Play& p, bool withSound = true);
-    // TRIAL, two shuttles: app_twin.cpp
+    // Two shuttles: app_twin.cpp
     void beginTwin(const Play& p, bool withSound);
     void flushTwin();
     void stepTwin(double tick, double seconds);
     void twinScreen();
     void reportTwin() const;
+    void endNetRound();
 
     // ---- playing with another PC
     void openOnline(bool host, const Link::Setup& setup, const std::optional<Code>& code = {});
     void findCode(Uint64 now);
     // A code was typed or pasted: the host's, on the page for it, or the one a guest sent back, while hosting.
-    bool typing() const { return (state_ == Menu && page_ == EnterCode) || (state_ == Lobby && online_ && link_ && link_->host() && !link_->connected()); }
+    bool typing() const { return (state_ == Menu && page_ == EnterCode) || (state_ == Lobby && !over_ && online_ && link_ && link_->host() && !link_->connected()); }
     void typeCode(const std::string& more);
     void useTyped();
     void pasteCode();
     void copyCode();
-    // TEST-CPU: "COMPUTER PLAYS HERE" in the LAN and online menus is for testing alone with two PCs. To take it out,
-    // remove every line marked so, and testCpu_ from here.
+    // TEST-CPU: "COMPUTER PLAYS HERE" (in TEST TOOLS) is for testing alone with two PCs. To take it
+    // out, remove every line marked so, and testCpu_ from here.
     bool computerHere() const { return options_.lanCpu || (testCpu_ && link_); }
     void logNet(const std::string& what) const;
     const char* modeName() const;
     std::string netText() const;
     void openLink(bool host, const Link::Setup& setup = {});
+    void openLan(bool host);
     void closeLink(const std::string& why);
     void beginRound(const Link::Round& round);
     void leaveIfEnded();
@@ -167,6 +175,7 @@ public:
     // One step of the count-in: the beat of the call for SLOW SHOT, slower for the others.
     double recStep() const { return recordingSlow() ? 48 * song_.secondsPerTick : 0.6; }
     int recSteps() const { return recordingSlow() ? 7 : 3; }   // SLOW: three beats to listen, a rest, three to count
+    void shareVoices() { if (link_) link_->offerClips(useVoices_ ? packClips(own_) : std::vector<uint8_t>{}); }
     void startRecording(int clip);
     void stopRecording();
     void runRecording(Uint64 now);
@@ -192,41 +201,76 @@ public:
     void results();
 
     // ---- menus
-    enum Page { Main, Single, Couch, Lan, Online, Settings, EnterCode, Voices, Trial, Calibrate, kPages };
+    enum Page { Main, Single, Couch, Lan, Online, Settings, EnterCode, Voices, ModePage, Calibrate, Controls, Buttons, TestTools, kPages };
     // value: a setting, changed with left and right (act gets -1 or 1; Enter counts as right). Otherwise Enter does it (act gets 0).
-    struct Item { std::string label, value, help; std::function<void(int)> act; };
+    // heading: drawn above it, where a new group begins.
+    struct Item { std::string label, value, help; std::function<void(int)> act; std::string heading = {}; };
     static const char* const kLevels[5];
-    enum Control { Auto, KeysLeft, KeysRight, Pad1, Pad2, Pad3, Pad4, kControls };
+    struct Device {                  // what a player plays with. id and nth: which gamepad, see padId()
+        enum Kind { Auto, Keyboard, Pad } kind = Auto;
+        int id = 0, nth = 0;
+        bool operator==(const Device&) const = default;
+    };
+    static constexpr int kLeftTrigger = 100, kRightTrigger = 101;   // beside SDL's buttons
 
     void openPage(Page p);
     bool easy() const { return easyCourse_ || options_.easy; }
-    void playHere(Mode mode, bool challenge);
+    void playHere();
     void addModes(std::vector<Item>& v);
-    void addOptions(std::vector<Item>& v);
+    void addMetronome(std::vector<Item>& v);
     void addSide(std::vector<Item>& v);
+    // Settings and the pages below it open from every menu, also over a lobby, which goes on behind them.
+    static bool settingsPage(Page p) { return p == Settings || p == Voices || p == Calibrate || p == Controls || p == Buttons || p == TestTools; }
+    bool menuOpen() const { return state_ == Menu || over_; }
+    void openSettings();
+    void closeSettings();
     void addTestCpu(std::vector<Item>& v);
     std::vector<Item> menuItems();
     void box(float x, float y, float w, float h, SDL_Color c);
     void voicesMenu(const std::vector<Item>& items, int chosen);
     void menu();
 
-    // ---- who plays with what, at one PC
-    int ownerOfKeys(int set) const;
+    // ---- who plays with what, at one PC: app_controls.cpp
+    static std::string keyName(int scancode);
+    static std::string buttonName(int b, SDL_GamepadType type);
+    void normalButtons(int who);
+    int padId(size_t i) const;
+    int padNth(size_t i) const;
+    std::string padName(size_t i) const;
+    int devicePad(int who) const;
+    bool automatic(int who) const;
+    int ownerOfKeys(int set) const;   // set: whose keys they are when nobody has chosen anything
     int ownerOfPad(size_t index) const;
-    std::string controlText(int who) const;
-    void changeControl(int who, int d);
+    std::string deviceText(int who) const;
+    void changeDevice(int who, int d);
+    SDL_GamepadType padType(int who) const;
+    std::string padText(int who, int b) const;
+    std::string handText(int who) const;
+    std::string hitText() const;
+    bool hitOf(const SDL_Event& e, int& who, Button& button) const;
+    bool triggerButton(const SDL_Event& e, SDL_Event& as);
+    int& cell(int n);
+    void askButton(int n);
+    void clearButton();
+    void takeButton(const SDL_Event& e);
+    void buttonsMenu(const std::vector<Item>& items, int chosen);
+
+    // ---- TEST-CPU: a second copy of the game on this PC as the other player, to see the lobbies and play from them alone
+    void runPretend(Uint64 now);
+    void endPretend();
 
     void codeBox(float y);
     void onlineLobby();
 
     // ---- the online lobby: the host chooses the match there, the guest sees every choice at once
-    struct ModeText { const char *name, *help; Mode mode; bool limited; };   // limited: ends after a number of misses
-    static constexpr int kOnlineModes = 6;
-    static const ModeText kModes[kOnlineModes];                              // in the lobby's order, which the settings file keeps
-    static int modeIndex(Mode mode, int missLimit);
+    struct ModeText { const char *name, *help; Mode mode; bool limited; bool twin = false; };   // limited: ends after a number of misses
+    static constexpr int kOnlineModes = 7;
+    static const ModeText kModes[kOnlineModes];                          // in the lobby's order, which the settings file keeps
+    void addOptions(std::vector<Item>& v, const ModeText& t, bool net);      // those that do something in this mode
+    static int modeIndex(const Link::Setup& s);
     Link::Setup onlineSetup() const;
     std::vector<Item> lobbyItems();
-    bool inOnlineLobby() const { return state_ == Lobby && online_ && link_ && link_->synced(); }
+    bool inLobby() const { return state_ == Lobby && !over_ && room_ && link_ && link_->synced(); }
 
     // ---- voice: while connected online. Off until this player turns it on.
     void voice();
@@ -251,14 +295,19 @@ public:
     void render();
 
     // ---- controls
-    void changeHide(int delta) { hide_ = static_cast<Hide>(std::clamp(static_cast<int>(hide_) + delta, 0, 3)); }
+    void changeHide(int delta) { hide_ = static_cast<Hide>(std::clamp(static_cast<int>(hide_) + delta, 0, 3)); save(); }
     std::string hideText() const;
     void choose(int delta);
     void adjust(int delta);
     void accept();
     void back();
     void idle();
-    void fullscreen() { if (window_) SDL_SetWindowFullscreen(window_, !(SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN)); }
+    void fullscreen() {
+        if (!window_) return;
+        fullScreen_ = !(SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN);
+        SDL_SetWindowFullscreen(window_, fullScreen_);
+        save();
+    }
 
     void handle(const SDL_Event& e);
 
@@ -278,6 +327,8 @@ public:
     void recordingTest();
     void lobbyTour();
     void restartTest();
+    void controlsTest();
+    void pretendTest();
     void snap(const char* name);
     void drawAndSnap(const char* name) { render(); snap(name); }
     void snapshot();
@@ -302,24 +353,34 @@ private:
     std::unique_ptr<Twin> twin_;          // set while a two-shuttle match is on screen
     std::vector<TwinCpu> twinCpu_;
     int trialSpeed_ = 50;                 // percent; not kept
-    Page trialFrom_ = Single;
     std::unique_ptr<Link> link_;
     NetStats net_;
     int me_ = -1;                         // the only player at this PC, or -1 when both are
     Play play_;
     Link::Setup hostSetup_;
     Uint64 roleSince_ = 0, lastRun_ = 0, readyAt_ = 0, reopenAt_ = 0;
-    Hide hide_ = Hide::Off;
+    Hide hide_ = static_cast<Hide>(3);
+    bool fullScreen_ = false;
     int limit_ = 3;                       // misses a challenge ends after
     bool rising_ = false, metronome_ = false, punishing_ = false, sabotage_ = false;
     size_t announced_ = 0;                // sabotages already written down
     int level_ = 1;                       // of the computer: Level
     int side_ = 0;                        // the one person's player: 0 Baxter, 1 Forthington
-    int control_[2] = {Auto, Auto}, stick_[2] = {0, 0};
+    Device device_[2];
+    int keyOf_[2][2][2] = {}, padOf_[2][2][2] = {};   // [player][A, B][first, second]; 0 or -1: none
+    int buttonsOf_ = 0, asking_ = -1;     // the page Buttons: whose, and the cell that waits for a press
+    std::map<std::pair<SDL_JoystickID, int>, bool> triggers_;
+    int stick_[2] = {0, 0};
+    bool pretend_ = false, pretendDone_ = false;      // TEST-CPU: SIMULATED PLAYER
+    SDL_Process* pretendProcess_ = nullptr;
     double nextTick_ = 0;                 // of the metronome
     double endSpeed_ = 1;
     int netDelay_ = 0, restartStep_ = 0;
-    Page page_ = Main;
+    Page page_ = Main, settingsFrom_ = Main;   // where BACK in the settings goes
+    bool over_ = false;                   // the settings are open over the lobby
+    std::string lostNotice_;              // why the lobby behind them is gone
+    int pick_ = 0;                        // the mode on ModePage: kModes
+    bool solo_ = true;                    // ModePage: against or with the computer, else two people
     int tourStep_ = 0, testRecorded_ = 0;
     bool tourSaid_ = false;
     Talk talk_, recorder_;                // recorder_: only while a clip is recorded
@@ -328,6 +389,7 @@ private:
     size_t voiceLength_[2][kClips] = {};
     struct Recording { int clip = -1, ticked = 0; Uint64 began = 0; float level = 0; bool snapped = false; ClipSamples raw; } rec_;
     int voiceMode_ = 0, volume_ = 100;    // 0 off, 1 hold V, 2 open
+    int microphone_ = 0;                  // see microphoneId(); chosen in the launcher
     bool matchVoice_ = false, micMuted_ = false, friendMuted_ = false, micFailed_ = false;
     Uint64 theirVoiceAt_ = 0, speakerTry_ = 0, nextTone_ = 0;
     int voiceSent_ = 0, voiceGot_ = 0;    // since the match or the connection began
@@ -344,6 +406,7 @@ private:
     std::string lobbyNotice_;
     bool testCpu_ = false;            // TEST-CPU
     std::optional<Code> rejoin_;      // TEST-CPU
+    bool room_ = false;                   // a lobby where the host chooses the match: online and LAN, not the computer partners of the tests
     bool online_ = false, asked_ = false, routerOpen_ = false;
     uint8_t token_ = 0;
     std::string code_, typed_, typedNotice_;   // our own code; the one being typed
