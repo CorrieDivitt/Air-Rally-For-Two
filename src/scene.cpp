@@ -101,6 +101,7 @@ Scene::~Scene() {
 
 void Scene::reset(Mode mode, unsigned seed, bool clearView) {
     clearView_ = clearView;
+    pair_ = false;
     rng_.seed(seed);
     mode_ = mode;
     now_ = 0;
@@ -161,7 +162,8 @@ Scene::Vec Scene::hitPoint(int who) const {
 
 Scene::Vec Scene::shuttleAt(const Shuttle& s, double tick, float* angle) const {
     const float t = static_cast<float>((tick - s.start) / s.ticks);
-    const Vec to = s.kind == Shuttle::Pop ? s.to : hitPoint(s.target);
+    Vec to = s.kind == Shuttle::Pop ? s.to : hitPoint(s.target);
+    if (s.kind != Shuttle::Pop) to.y += s.lift;
     Vec p{lerp(s.from.x, to.x, t), lerp(s.from.y, to.y, t) + 4 * s.curve * t * (1 - t), lerp(s.from.z, to.z, t)};
     if (angle) {
         *angle = lerp(s.angle0, s.angle1, t);
@@ -176,14 +178,14 @@ Scene::Vec Scene::shuttleAt(const Shuttle& s, double tick, float* angle) const {
 }
 
 void Scene::event(const Event& e) {
-    if (e.tick > tick_ + 1 && (e.type == Event::Talk || e.type == Event::Catch || e.type == Event::Hit)) {
+    if (e.tick > tick_ + 1) {   // the picture may be behind the match (calibration)
         later_.push_back(e);
         return;
     }
     const int w = e.who;
     switch (e.type) {
     case Event::Toss: {
-        active_ = 1 - active_;               // a missed one may still be falling
+        if (e.ball < 0) active_ = 1 - active_;   // a missed one may still be falling
         Shuttle s;
         s.kind = Shuttle::Toss;
         const Plane& p = planes_[w];
@@ -195,13 +197,15 @@ void Scene::event(const Event& e) {
         s.angle0 = static_cast<float>(n("toss_angle_from"));
         s.angle1 = static_cast<float>(n("toss_angle_to"));
         if (w == 0) s.angle1 = s.angle0 - (s.angle1 - s.angle0);
-        shuttles_[active_] = s;
+        s.lift = e.ball == 1 ? -34.0f : 0.0f;
+        shuttles_[e.ball < 0 ? active_ : e.ball] = s;
         play(w, w ? kTossAnim : kReady[0]);  // the left player has no toss picture
         break;
     }
     case Event::Hit: {
-        Shuttle& old = shuttles_[active_];
+        Shuttle& old = shuttles_[e.ball < 0 ? active_ : e.ball];
         Shuttle s;
+        s.lift = e.ball == 1 ? -34.0f : 0.0f;
         s.kind = Shuttle::Flight;
         s.from = old.kind == Shuttle::None ? hitPoint(w) : shuttleAt(old, e.tick, nullptr);
         s.target = 1 - w;
@@ -221,7 +225,7 @@ void Scene::event(const Event& e) {
         if (o == 0) {
             if (!playing(0)) {
                 const bool special = std::abs(readyTick_ - e.tick) < kSmash / 2 && readyKind_ == 2;
-                play(0, special && mode_ != Mode::Versus ? kReadyLong : e.shot == Shot::Slow ? kReadySlow : kReady[0]);
+                play(0, special && !duel(mode_) ? kReadyLong : e.shot == Shot::Slow ? kReadySlow : kReady[0]);
             }
         } else {
             play(1, kReady[1]);
@@ -229,7 +233,7 @@ void Scene::event(const Event& e) {
         break;
     }
     case Event::Pop: {
-        Shuttle& old = shuttles_[active_];
+        Shuttle& old = shuttles_[e.ball < 0 ? active_ : e.ball];
         if (old.kind != Shuttle::None) {
             const Vec at = shuttleAt(old, e.tick, nullptr), hp = hitPoint(w);
             const bool early = e.error < 0;
@@ -262,12 +266,23 @@ void Scene::event(const Event& e) {
         break;
     }
     case Event::Catch:
-        shuttles_[active_].kind = Shuttle::None;
+        shuttles_[e.ball < 0 ? active_ : e.ball].kind = Shuttle::None;
         if (w == 1) play(1, kCatchAnim);
         break;
     default:
         break;
     }
+}
+
+bool Scene::shuttleSpot(int ball, double tick, SDL_FPoint& at, float& size) const {
+    const Shuttle& s = shuttles_[ball];
+    if (s.kind == Shuttle::None || tick < s.start) return false;
+    const Vec p = shuttleAt(s, tick, nullptr);
+    if (p.z < near_ || p.z > far_) return false;
+    const float q = k(p.z);
+    at = {p.x * q + cx_, p.y * q + cy_};
+    size = q / k(static_cast<float>(song_.rules[1].distance));
+    return true;
 }
 
 void Scene::burst(int who) {
@@ -478,6 +493,21 @@ void Scene::sprite(int sheet, int anim, double frame, const Affine& at, int lay,
         const auto beyond = [&](auto outside) { return std::all_of(q.v, q.v + 4, outside); };
         if (beyond([&](const SDL_Vertex& v) { return v.position.x < view_.x; }) || beyond([&](const SDL_Vertex& v) { return v.position.x > view_.x + view_.w; }) ||
             beyond([&](const SDL_Vertex& v) { return v.position.y < view_.y; }) || beyond([&](const SDL_Vertex& v) { return v.position.y > view_.y + view_.h; })) continue;
+        // A sprite that comes right up to the camera grows to tens of thousands of pixels. SDL's software renderer scales all of
+        // it first and then overflows finding the part in sight (a crash), so a very large upright one is cut to the view here.
+        const auto huge = [&](float SDL_FPoint::*side) { return std::abs(q.v[2].position.*side - q.v[0].position.*side) > 8192; };
+        if ((huge(&SDL_FPoint::x) || huge(&SDL_FPoint::y)) && q.v[0].position.y == q.v[1].position.y && q.v[1].position.x == q.v[2].position.x) {
+            const auto cut = [&](float SDL_FPoint::*side, float low, float high) {
+                const float from = q.v[0].position.*side, size = q.v[2].position.*side - from;
+                const float t0 = q.v[0].tex_coord.*side, texture = q.v[2].tex_coord.*side - t0;
+                for (SDL_Vertex& v : q.v) {
+                    v.position.*side = std::clamp(v.position.*side, low, high);
+                    v.tex_coord.*side = t0 + texture * ((v.position.*side - from) / size);
+                }
+            };
+            cut(&SDL_FPoint::x, view_.x, view_.x + view_.w);
+            cut(&SDL_FPoint::y, view_.y, view_.y + view_.h);
+        }
         quads_.push_back(q);
     }
 }
@@ -490,7 +520,7 @@ Affine Scene::anchor(int sheet, int anim, double frame, int part) const {
     return base * Affine::move(parts[part].x, parts[part].y) * Affine::turn(parts[part].angle);
 }
 
-void Scene::draw() {
+void Scene::draw(const Veil& veil) {
     int width = 0, height = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &width, &height);
     const float vw = static_cast<float>(n("view_w")), vh = static_cast<float>(n("view_h"));
@@ -538,6 +568,8 @@ void Scene::draw() {
     }
     for (const Shuttle& s : shuttles_) {
         if (s.kind == Shuttle::None) continue;
+        Tint tint = tint_[PlaneTint];
+        if (pair_) tint = &s == shuttles_ ? Tint{1.0f, 0.16f, 0.10f} : Tint{0.15f, 0.45f, 1.0f};
         const int copies = s.kind == Shuttle::Flight ? 16 : 0;
         const double span = 1 / kFps / song_.secondsPerTick;
         for (int i = 0; i <= copies; ++i) {
@@ -549,13 +581,54 @@ void Scene::draw() {
             if (p.z < near_ || p.z > far_) continue;
             const float q = k(p.z), size = static_cast<float>(n("plane_scale")) * q;
             const float alpha = real ? 1.0f : (static_cast<float>(n("trail_opacity_first")) + i * static_cast<float>(n("trail_opacity")) / 16) / 255;
-            sprite(Main, kShuttle, 0, Affine::move(p.x * q + cx_, p.y * q + cy_) * Affine::turn(angle) * Affine::scale(size, size), layer(p.z), tint_[PlaneTint], alpha);
+            sprite(Main, kShuttle, 0, Affine::move(p.x * q + cx_, p.y * q + cy_) * Affine::turn(angle) * Affine::scale(size, size), layer(p.z), tint, alpha);
         }
     }
 
-    std::stable_sort(quads_.begin(), quads_.end(), [](const Quad& a, const Quad& b) { return a.layer > b.layer; });
+    if (veil.flip > 0) {   // turned over its middle line
+        const float middle = view_.y + view_.h / 2;
+        for (Quad& q : quads_) {
+            for (SDL_Vertex& v : q.v) v.position.y = middle + (v.position.y - middle) * (1 - 2 * veil.flip);
+            if (veil.flip > 0.5f) std::swap(q.v[0], q.v[3]), std::swap(q.v[1], q.v[2]);   // SDL's software drawing drops a rectangle wound backwards
+        }
+    }
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
+    submit();
+    cover(veil);
+}
+
+void Scene::cover(const Veil& c) {
+    if (c.clouds <= 0 && c.night <= 0) return;
+    const float w = static_cast<float>(n("view_w")) / 2, h = static_cast<float>(n("view_h")) / 2;
+    const auto sheet = [&](float r, float g, float b, float a) {   // one colour over everything
+        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColorFloat(renderer_, r, g, b, a);
+        SDL_RenderFillRect(renderer_, &view_);
+    };
+    if (c.night > 0) sheet(0.008f, 0.016f, 0.055f, 0.93f * c.night);
+    if (c.clouds <= 0) return;
+    sheet(0.80f, 0.85f, 0.92f, 0.55f * c.clouds);
+    quads_.clear();
+    float widest[3] = {1, 1, 1};
+    for (int f = 0; f < 3; ++f) {
+        const Key& key = sheets_[Back].key(kCloudAnim, f);
+        for (const Part& p : sheets_[Back].cells.at(key.cell)) widest[f] = std::max(widest[f], 2 * (std::abs(p.x) + p.w / 2) * std::abs(key.sx));
+    }
+    const float span = 2 * w + 260;
+    for (int i = 0; i < 35; ++i) {   // five rows drifting across, placed unevenly but the same every time
+        const float uneven = static_cast<float>((i * 7 + 3) % 11) / 11;
+        const float x = std::fmod(i % 7 * span / 7 + uneven * 90 + static_cast<float>(now_) * (14 + 9 * (i / 7 % 3)), span) - span / 2;
+        const float y = -h + 40 + i / 7 * (2 * h - 60) / 4 + (uneven - 0.5f) * 50;
+        const float wide = 250 + 110 * static_cast<float>((i * 5 + 1) % 7) / 7;
+        const float scale = wide / widest[i % 3];
+        sprite(Back, kCloudAnim, i % 3, Affine::move(x, y) * Affine::scale(scale, scale), 0, tint_[CloudTint], 0.9f * c.clouds);
+    }
+    submit();
+}
+
+void Scene::submit() {
+    std::stable_sort(quads_.begin(), quads_.end(), [](const Quad& a, const Quad& b) { return a.layer > b.layer; });
     const SDL_Rect clip{static_cast<int>(view_.x), static_cast<int>(view_.y), static_cast<int>(std::ceil(view_.w)), static_cast<int>(std::ceil(view_.h))};
     SDL_SetRenderClipRect(renderer_, &clip);
     std::vector<SDL_Vertex> vertices;

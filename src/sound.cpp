@@ -69,6 +69,22 @@ void Sound::load(const std::string& dir, const Song& song) {
     clips_[kTickLow] = tick(1400, 0.4);
 }
 
+void Sound::own(int id, const std::vector<int16_t>& samples) {
+    Clip clip;
+    if (!samples.empty()) {
+        const SDL_AudioSpec from{SDL_AUDIO_S16, 1, 16000}, to{SDL_AUDIO_F32, 2, kRate};
+        Uint8* out = nullptr;
+        int bytes = 0;
+        if (!SDL_ConvertAudioSamples(&from, reinterpret_cast<const Uint8*>(samples.data()), static_cast<int>(samples.size() * 2), &to, &out, &bytes)) return;
+        clip.assign(reinterpret_cast<float*>(out), reinterpret_cast<float*>(out + bytes));
+        SDL_free(out);
+    }
+    Lock lock(stream_);
+    const Clip* old = &clips_[id];
+    voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [old](const Voice& v) { return v.clip == old; }), voices_.end());
+    clips_[id] = std::move(clip);
+}
+
 // The speeding-up song as far as this tick, and a moment more. Without a stretched version from the importer it is
 // played like a record: faster is higher.
 Sound::Clip Sound::loadRising(const std::string& path, double endTick) const {
@@ -133,6 +149,31 @@ void Sound::playMenu() {
     menu_ = true;
 }
 
+void Sound::setSpeed(double speed, const std::string& path) {
+    if (speed == 1 && tempo_.fixed == 1) return;   // nothing to undo: what is playing carries on
+    Clip clip;
+    if (speed != 1) {
+        if (SDL_GetPathInfo(path.c_str(), nullptr)) clip = loadClip(path);
+        else {
+            std::printf("no stretched music (%s): it will change pitch with its speed\n", path.c_str());
+            const size_t have = music_.size() / 2, length = static_cast<size_t>(have / speed);
+            clip.assign(length * 2, 0.0f);
+            for (size_t i = 0; i < length; ++i) {
+                const double at = i * speed;
+                const size_t k = static_cast<size_t>(at);
+                if (k + 1 >= have) continue;
+                const float f = static_cast<float>(at - k);
+                for (int c = 0; c < 2; ++c) clip[i * 2 + c] = music_[k * 2 + c] * (1 - f) + music_[k * 2 + 2 + c] * f;
+            }
+        }
+    }
+    Lock lock(stream_);
+    voices_.clear();
+    menu_ = false;
+    fixed_ = std::move(clip);
+    tempo_.fixed = speed;
+}
+
 void Sound::start(double tick, bool endless, bool rising) {
     Lock lock(stream_);
     voices_.clear();
@@ -141,10 +182,11 @@ void Sound::start(double tick, bool endless, bool rising) {
     synced_ = false;
     musicFade_ = 1;
     musicFadeStep_ = 0;
+    level_ = levelWanted_ = 1;
     late_ = 0;
     Voice m;
     tempo_.rising = rising;
-    m.clip = !rising ? &music_ : endless ? &rising_ : &risingOnce_;
+    m.clip = !rising ? (tempo_.fixed != 1 ? &fixed_ : &music_) : endless ? &rising_ : &risingOnce_;
     m.from = rising ? risingFrom_ : loopFrom_;
     m.to = rising ? risingTo_ : loopTo_;
     m.at = std::llround((tempo_.seconds(musicStart_) - tempo_.seconds(tick)) * kRate);
@@ -191,7 +233,7 @@ void Sound::pause(bool on) {
 
 void Sound::play(const SoundRequest& r) {
     auto it = clips_.find(r.sound);
-    if (tempo_.rising && r.sound > 0) {   // the numbers are also spoken faster or slower, if the importer could stretch them
+    if (tempo_.speed(r.tick) != 1 && r.sound > 0) {   // the numbers are also spoken faster or slower, if the importer could stretch them
         const auto fitting = clips_.find(r.sound + 100000 * static_cast<int>(std::lround(tempo_.speed(r.tick) * 10)));
         if (fitting != clips_.end()) it = fitting;
     }
@@ -209,6 +251,11 @@ void Sound::play(const SoundRequest& r) {
 void Sound::fadeMusic(double seconds) {
     Lock lock(stream_);
     musicFadeStep_ = static_cast<float>(1.0 / (seconds * kRate));
+}
+
+void Sound::musicLevel(float level) {
+    Lock lock(stream_);
+    levelWanted_ = level;
 }
 
 double Sound::tickAt(Uint64 ns) const {
@@ -261,11 +308,12 @@ void Sound::mix(float* out, int frames) {
             if (v.at >= frame_ + frames) continue;
             i = static_cast<int>(v.at - frame_);
         }
-        float fade = musicFade_;
+        float fade = musicFade_, level = level_;
         for (; i < frames && v.pos < length; ++i) {
             float g = v.gain;
             if (v.music) {
-                g *= fade;
+                level += std::clamp(levelWanted_ - level, -20.0f / kRate, 20.0f / kRate);   // no click
+                g *= fade * level;
                 fade = std::max(0.0f, fade - musicFadeStep_);
             }
             float l = c[v.pos * 2], r = c[v.pos * 2 + 1];
@@ -287,7 +335,7 @@ void Sound::mix(float* out, int frames) {
             if (v.endless && v.pos >= v.to) v.pos = v.from;
             if (v.loop && v.pos >= length) v.pos = length > 2 * kCrossfade ? kCrossfade : 0;
         }
-        if (v.music) musicFade_ = fade;
+        if (v.music) musicFade_ = fade, level_ = level;
     }
     voices_.erase(std::remove_if(voices_.begin(), voices_.end(),
                                  [](const Voice& v) { return v.pos * 2 >= v.clip->size(); }), voices_.end());

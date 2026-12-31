@@ -24,6 +24,11 @@ struct Tint {
     float r = 1, g = 1, b = 1;
 };
 
+// What sabotage does to the picture, each 0 to 1. flip turns it over.
+struct Veil {
+    float clouds = 0, night = 0, flip = 0;
+};
+
 class Scene {
 public:
     Scene(SDL_Renderer* renderer, const std::string& dir, const Json& data, const Song& song);
@@ -31,8 +36,12 @@ public:
     // clearView: the easy course, with nothing drawn in front of the planes.
     void reset(Mode mode, unsigned seed, bool clearView = false);
     void event(const Event& e);
+    // Two shuttles: each event then says which one it is about, and they are tinted red and blue.
+    void setPair(bool on) { pair_ = on; }
+    // Where that shuttle was or is at this tick, in picture units; false if it was not in the air. size: 1 at player 1's distance.
+    bool shuttleSpot(int ball, double tick, SDL_FPoint& at, float& size) const;
     void update(double tick, double seconds, const Match& match);
-    void draw();
+    void draw(const Veil& veil = {});
     // Where a point of the 832 x 456 picture lands in the window.
     SDL_FRect view() const { return view_; }
     bool clearView() const { return clearView_; }
@@ -60,6 +69,7 @@ private:
         double start = 0, ticks = 1;
         float curve = 0, angle0 = 0, angle1 = 0, spin = 0;
         bool right = false;
+        float lift = 0;   // two shuttles: the blue one arrives a little higher, so that a double shows as two
     };
     struct Cloud { Vec p; float scale = 1, alpha = 0; int frame = 0; bool snow = false, alive = false; float turn = 0; };
     struct Item { Vec p; float alpha = 0, night = 0; };
@@ -71,6 +81,8 @@ private:
     int layer(float z) const;
     void sprite(int sheet, int anim, double frame, const Affine& at, int layer, Tint tint, float alpha = 1);
     Affine anchor(int sheet, int anim, double frame, int part) const;
+    void submit();                                        // draws what sprite() has collected
+    void cover(const Veil& c);
     Affine planeAt(int who) const;
     float clearance(const Cloud& c) const;    // easy course: 0 where a cloud would cover a plane, 1 well away from it
     Vec hitPoint(int who) const;
@@ -106,7 +118,7 @@ private:
     std::vector<Puff> puffs_;
     int set_ = 0;
     double speed_ = 0, speedTarget_ = 0;
-    bool snow_ = false, night_ = false, clearView_ = false;
+    bool snow_ = false, night_ = false, clearView_ = false, pair_ = false;
     int readyKind_ = 0;
     double readyTick_ = -1e9;
     Tint tint_[4], tintFrom_[4], tintTo_[4];

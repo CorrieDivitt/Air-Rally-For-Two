@@ -2,6 +2,7 @@
 // The rules: who must hit when, how presses are judged, scoring. No drawing, no sound device, no clock:
 // everything is told the song position in ticks (48 to a beat), so it can be tested on its own.
 #pragma once
+#include <cmath>
 #include <array>
 #include <cstdint>
 #include <random>
@@ -14,7 +15,18 @@
 enum class Shot { Fast, Slow };
 enum class Button { A, B };
 enum class Judge { Perfect, Good, Near, Miss, Void };
-enum class Mode { CoopTraining, CoopEasy, CoopMemory, Versus };   // co-op: the rules are the same, only what is shown differs
+// Co-op: the rules are the same, only what is shown differs. Copycat: competitive, but the shots must follow a growing list.
+enum class Mode { CoopTraining, CoopEasy, CoopMemory, Versus, Copycat };
+constexpr bool duel(Mode m) { return m == Mode::Versus || m == Mode::Copycat; }   // one against the other, A fast, B slow
+// What a full meter does to the other player.
+enum class Sabotage { Clouds, Night, Silence, UpsideDown };
+constexpr const char* kSabotageNames[] = {"CLOUDS", "NIGHT", "SILENCE", "UPSIDE DOWN"};
+struct Attack {
+    int victim = 0;
+    Sabotage kind = Sabotage::Clouds;
+    double start = 0, end = 0;   // ticks
+    bool operator==(const Attack&) const = default;
+};
 
 // How fast the song goes. Everything is counted in ticks, so only this knows about seconds. With the speeding-up option it
 // starts at half speed and gains 10% every 16 beats, up to one and a half (airrally/tempo.py stretches the music to match).
@@ -22,6 +34,7 @@ struct Tempo {
     static constexpr double kFrom = 36 * 48, kEvery = 16 * 48, kTop = kFrom + 9 * kEvery;   // first change; last change
     double secondsPerTick = 0;       // at normal speed
     bool rising = false;
+    double fixed = 1;               // one speed all through, when not rising (the two-shuttle trial)
 
     double speed(double tick) const;
     double seconds(double tick) const;   // since tick 0
@@ -72,19 +85,27 @@ struct Song {
 };
 
 struct Event {
-    enum Type { Toss, Hit, Pop, Whiff, Judged, Talk, Catch, Drop, Ready, Early } type = Hit;
+    enum Type { Toss, Hit, Pop, Whiff, Judged, Talk, Catch, Drop, Ready, Early, Wrong } type = Hit;   // Wrong (copycat): shot is the one that was right
     double tick = 0;
     int who = 0;            // 0 = player 1 (left), 1 = player 2 (right)
     Shot shot = Shot::Fast;
     Judge judge = Judge::Good;
     double due = 0;         // when the receiver must answer (Hit), or the beat aimed for
     double error = 0;       // ticks early (-) or late (+)
+    int ball = -1;          // two shuttles: which one, 0 red or 1 blue
+    int by = -1;            // Judged, Wrong: the player, who in copycat flies both planes
 };
+
+// A voice that a player's own clip may stand in for. SlowRest: the later "bum"s, left out when the clip takes the whole call.
+enum class Own { None, Fast, Slow, SlowRest };
 
 struct SoundRequest {
     int sound = 0;
     double tick = 0;        // when to start; in the past means at once
     double volume = 1;
+    int who = 0;            // whose voice, when own is not None: the player
+    Own own = Own::None;
+    int plane = 0;          // and the plane, which in copycat may be the other one
 };
 
 struct Tally {
@@ -113,13 +134,25 @@ enum class Hide {
 class Match {
 public:
     static constexpr double kBeat = 48, kStrayTicks = 48, kLookahead = 30, kTossTicks = 24;
+    static constexpr int kCopyLimit = 3;                        // copycat: lost points, if no limit is given
+    static constexpr double kHandOver = 16 * kBeat;             // copycat: from the catch to the first shot of the next turn, to the nearest bar
+    static constexpr double kRetry = 8 * kBeat;                 // copycat: the same from a miss to the next try
+    static constexpr double kBar = 4 * kBeat;
+    // The first shot of a turn is on a bar line, so the "1" of its count of four is on the one before, as in the original.
+    static double onBar(double tick) { return std::floor(tick / kBar + 0.5) * kBar; }
+    static constexpr int kMeterFull = 5;                        // Perfect hits that fill the sabotage meter
+    static constexpr int kCpuMeterFull[] = {4, 6, 8, 14, 16};   // the computer's, by level: it is always exact, so only its misses hold it back
+    static constexpr double kSabotageDelay = 4 * kBeat;         // warning, from the beat of the hit that filled it
+    static constexpr double kSabotageLength = 16 * kBeat, kSabotageFade = kBeat;
 
     // missLimit: a challenge (competitive only). The song goes round and round until somebody has missed this often; 0 = one song.
+    // Copycat is always a challenge.
     Match(const Song& song, Mode mode, int firstServer = 1, int missLimit = 0, bool rising = false);
     int missLimit() const { return missLimit_; }
     double endTick() const { return song_.endTick; }
     const Tempo& tempo() const { return tempo_; }
     double speed() const { return tempo_.speed(now_); }
+    void setSpeed(double s) { tempo_.fixed = s; }   // two shuttles: this match only stands for the song there
 
     void press(int who, Button button, double tick);
     void update(double tick);      // call often; handles everything that happens without a press
@@ -131,6 +164,29 @@ public:
     void setPunishing(bool on) { punishing_ = on; }
     bool punishing() const { return punishing_; }
     bool lost(int who) const { return pending_[who].active && lost_[who] == pending_[who].due; }
+    // Sabotage, competitive only. It follows from the outcomes alone, so two PCs agree without telling each other.
+    // It never changes judging. Not in copycat: there is nothing to spoil while the other player has the turn.
+    void setSabotage(bool on) { sabotage_ = on && mode_ == Mode::Versus; }
+    // Copycat. The list follows from the outcomes alone, like the meters. In a turn one player flies both planes and plays the
+    // whole rally so far, from the same plane as always, then adds a shot. The shuttle is caught, and after a count the rival does
+    // the same. A wrong shot or a miss counts as a miss, and the same player tries the same list again from its start: the list
+    // is never lost. Pending hits and who in an Event are the plane's; presses, outcomes and misses are the player's.
+    int turn() const { return turn_; }                          // the player who flies both planes
+    int plane() const { return pending_[0].active ? 0 : pending_[1].active ? 1 : -1; }   // the one that must hit next
+    size_t listLength() const { return list_.size(); }
+    size_t listStep() const { return step_; }                   // shots of the list already repeated in this turn
+    bool adding() const { return step_ == list_.size(); }       // the next hit is free and joins the list
+    Shot listShot() const { return adding() ? Shot::Fast : list_[step_]; }   // the one to repeat; never to be shown before it is played
+    bool retrying() const { return retrying_; }                 // the player with the turn has missed in it
+    int bestList() const { return bestList_; }
+    bool sabotage() const { return sabotage_; }
+    int meter(int who) const { return meter_[who]; }
+    int meterFull(int who) const { return full_[who]; }
+    void setMeterFull(int who, int hits) { full_[who] = hits; }            // only where nobody else has a copy of the match
+    const std::vector<Attack>& attacks() const { return attacks_; }        // all of this match, in the order they were earned
+    const Attack* attackOn(int victim, double tick) const;                 // in force at this moment, or null
+    const Attack* warningOn(int victim, double tick) const;                // about to begin, or null
+    float strength(int victim, Sabotage kind, double tick) const;          // 0 to 1, fading in and out over a beat
     bool apply(const Outcome& o);  // false: it does not fit our copy of the match
     std::vector<Outcome> takeOutcomes() { return std::exchange(outcomes_, {}); }
 
@@ -176,15 +232,21 @@ private:
     void hitSound(int who, Shot shot, double due, double tick);
     void guess(int who);
     bool coming(int who, double tick) const;   // a shuttle is in the air for this player to hit
+    bool tooEarly(int who, double tick) const;  // before the beats that would have been good
     bool guessed(int who) const { return guess_[who] == pending_[who].due; }
-    void resolve(const Outcome& o);
+    void resolve(Outcome o);
     void hitCoop(const Outcome& o);
     void hitVersus(const Outcome& o);
     void failCoop(int who, Judge j, double tick);
-    void failVersus(int who, Judge j, double tick);
+    void failVersus(int who, Judge j, double tick, bool wrong = false);
+    void arrive(int who, double at);   // a shuttle has set off towards this player
     void serveVersus(int who, double due);
     void sound(int id, double tick, double volume = 1) { sounds_.push_back({id, tick, volume}); }
+    void voice(int plane, Own own, int id, double tick) { sounds_.push_back({id, tick, 1, player(plane), own, plane}); }
+    void attack(int attacker, double due);
     void whiff(int who, double tick);
+    int player(int plane) const { return mode_ == Mode::Copycat ? turn_ : plane; }
+    bool away(int plane) const { return remote_[player(plane)]; }   // moved by the news from the other PC
 
     const Song& song_;
     Mode mode_;
@@ -198,9 +260,18 @@ private:
     std::vector<Outcome> outcomes_;
     Hide hide_ = Hide::Off;
     bool punishing_ = false;
+    bool sabotage_ = false;
+    int meter_[2] = {0, 0}, full_[2] = {kMeterFull, kMeterFull}, lastKind_[2] = {-1, -1};
+    std::vector<Attack> attacks_;
     double lost_[2] = {-1e9, -1e9};               // the beat of the shuttle whose only press was wasted
     double guess_[2] = {-1e9, -1e9};              // the beat whose sound was played ahead of the news
     Shot lastShot_[2] = {Shot::Fast, Shot::Fast};
+    double since_[2] = {-1e9, -1e9};              // when the shuttle that is coming was hit
+    std::vector<double> strays_[2];               // punishing: presses with nothing coming yet; the news of the hit may be late
+    std::vector<Shot> list_;                      // copycat
+    size_t step_ = 0;
+    int bestList_ = 0, turn_ = 0, from_ = 0;      // from_: the plane every turn starts from
+    bool retrying_ = false;
     double strayUntil_[2] = {-1e9, -1e9};
     Tally tally_[2];
     int rally_ = 0, bestRally_ = 0, hits_ = 0;
@@ -231,6 +302,7 @@ public:
 
 private:
     bool misses(const Match& match, double due);
+    bool forgets(const Match& match);                 // copycat: whether it gets this repeat wrong
     double chance() { return random_() / 4294967296.0; }
     int between(int low, int high) { return low + static_cast<int>(random_() % static_cast<unsigned>(high - low + 1)); }
 
@@ -245,4 +317,5 @@ private:
     double share_ = 0;                    // of its shots that it misses in this match
     int shots_ = 0, missed_ = 0;
     double missAt_ = -1;                  // the shot number, or for Master the tick, from which on it misses the next one
+    int forgot_ = -1, forgetAt_ = 0;      // copycat: its misses so far, and the length of list at which it makes the next
 };

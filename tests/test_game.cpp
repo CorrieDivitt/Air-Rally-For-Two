@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <functional>
 
+#include "../src/calibrate.h"
 #include "song.h"
 
 static int failures = 0, checks = 0;
@@ -55,9 +56,327 @@ static void edges(const Song& s) {
     }
 }
 
+// Punishing mode on two PCs: everything reaches the other one some ticks later (a pretend delay). Player 2 serves, player 1
+// presses once, `press` ticks from that hit, then tries to answer on the beat. Both PCs must come to what one PC would.
+static void lateNews(const Song& s) {
+    for (double delay : {0.0, 8.0, 20.0, 30.0, 44.0})
+        for (double press : {-6.0, 3.0, 12.0, 25.0, 42.0}) {
+            Match a(s, Mode::Versus, 1, 5), b(s, Mode::Versus, 1, 5), one(s, Mode::Versus, 1, 5);
+            a.setPunishing(true); b.setPunishing(true); one.setPunishing(true);
+            a.setRemote(1); b.setRemote(0);
+            struct News { double at; Match* to; Outcome o; };
+            std::vector<News> way;
+            int early[3] = {};
+            const double serve = s.exchanges.front().hit, answer = serve + Match::kBeat;
+            for (double x = -200; x < answer + 80; x += 1) {
+                if (x == serve) { b.press(1, Button::A, x); one.press(1, Button::A, x); }
+                if (x == serve + press) { a.press(0, Button::A, x); one.press(0, Button::A, x); }
+                if (x == answer) { a.press(0, Button::A, x); one.press(0, Button::A, x); }
+                for (const Outcome& o : a.takeOutcomes()) way.push_back({x + delay, &b, o});
+                for (const Outcome& o : b.takeOutcomes()) way.push_back({x + delay, &a, o});
+                for (size_t i = 0; i < way.size(); ++i)
+                    if (way[i].at <= x) { CHECK(way[i].to->apply(way[i].o)); way.erase(way.begin() + i--); }
+                a.update(x); b.update(x); one.update(x);
+                Match* all[3] = {&a, &b, &one};
+                for (int i = 0; i < 3; ++i) {
+                    for (const Event& e : all[i]->takeEvents()) early[i] += e.type == Event::Early && e.who == 0;
+                    all[i]->takeSounds();
+                }
+            }
+            const bool punished = press > 0 && press < 40;   // pressed while it was on its way; 42 is in time, and never TOO EARLY on either PC
+            const bool fine = early[0] == int(punished) && early[1] == int(punished) && early[2] == int(punished) && a.misses(0) == b.misses(0) && a.misses(0) == one.misses(0) && one.misses(0) == int(punished);
+            CHECK(fine);
+            if (!fine) std::printf("  delay %.0f, pressed %.0f: TOO EARLY shown on the presser's PC %d, the rival's %d, one PC %d; misses %d, %d, %d\n",
+                                   delay, press, early[0], early[1], early[2], a.misses(0), b.misses(0), one.misses(0));
+        }
+}
+
+// Copycat: who adds, the order, what loses the point, the loop, and where the computer forgets.
+static void copycat(const Song& s) {
+    constexpr double kBeat = Match::kBeat;
+    constexpr Button A = Button::A, B = Button::B;
+    {
+        Match m(s, Mode::Copycat, 0);
+        CHECK(m.missLimit() == Match::kCopyLimit && duel(m.mode()));
+        double t = -300;
+        std::vector<Event> events;
+        std::vector<SoundRequest> sounds;
+        const auto run = [&](double until) {
+            while (t < until) {
+                m.update(t += 1);
+                for (const Event& e : m.takeEvents()) events.push_back(e);
+                for (const SoundRequest& r : m.takeSounds()) sounds.push_back(r);
+            }
+        };
+        const auto next = [&](Button b, double off = 0) {   // whoever has the turn hits; the plane
+            while (!m.expected(0) && !m.expected(1)) run(t + 1);
+            const int who = m.expected(0) ? 0 : 1;
+            const double due = m.due(who);
+            run(due + off);
+            m.press(m.turn(), b, due + off);
+            run(t + 1);
+            return who;
+        };
+        const double first = s.exchanges[0].hit;
+        const auto after = [&](double tick) { return std::round((tick + Match::kHandOver) / (4 * kBeat)) * 4 * kBeat; };   // on a bar line
+        CHECK(m.speed() == 1 && m.turn() == 0 && m.server() == 0 && m.adding() && m.listLength() == 0);
+        run(first);
+        m.press(1, A, first);                                                                     // not their turn: nothing at all
+        CHECK(m.plane() == 0 && m.takeEvents().empty() && m.takeOutcomes().empty());
+        CHECK(next(A) == 0 && m.listLength() == 1 && !m.adding() && m.listStep() == 0 && m.listShot() == Shot::Fast);
+        CHECK(m.turn() == 1 && m.server() == 0 && m.due(0) == after(first + kBeat) && std::fmod(m.due(0), 4 * kBeat) == 0);              // caught, a count; from the same plane
+        run(m.due(0) - 1);
+        CHECK(std::count_if(events.begin(), events.end(), [&](auto& e) { return e.type == Event::Catch && e.who == 1 && e.tick == first + kBeat; }) == 1);
+        const double second = m.due(0);
+        CHECK(next(A) == 0 && m.adding() && m.turn() == 1 && m.due(1) == second + kBeat);         // player 2, the left plane, then
+        CHECK(next(B) == 1 && m.listLength() == 2 && m.listStep() == 0 && m.turn() == 0);         // the right one, and a slow shot added
+        CHECK(m.tally(0).perfect == 1 && m.tally(1).perfect == 2);                                // counted for the player
+        CHECK(m.due(0) == after(second + 3 * kBeat));
+        CHECK(next(A) == 0 && m.listShot() == Shot::Slow && !m.adding());                         // player 1 plays all of it
+        CHECK(next(B) == 1 && m.adding() && m.plane() == 0 && m.turn() == 0);
+        CHECK(next(A) == 0 && m.listLength() == 3 && m.turn() == 1);
+        CHECK(next(A) == 0 && m.listShot() == Shot::Slow && m.plane() == 1);
+        CHECK(m.misses(0) == 0 && m.misses(1) == 0 && m.bestList() == 3 && m.totalHits() == 7);
+        events.clear();
+        const double wrongDue = m.due(1);
+        CHECK(next(A, 1) == 1);                                                    // on time, but it was SLOW
+        CHECK(m.misses(1) == 1 && m.listLength() == 3 && m.listStep() == 0 && m.retrying() && m.bestList() == 3 && m.rally() == 0 && m.totalHits() == 7);
+        CHECK(m.turn() == 1 && !m.expected(1) && m.serving(0) && m.due(0) == Match::onBar(wrongDue + Match::kRetry) && std::fmod(m.due(0), 4 * kBeat) == 0);   // the same player again, the same list from its start
+        const auto wrong = std::find_if(events.begin(), events.end(), [](auto& e) { return e.type == Event::Wrong; });
+        CHECK(wrong != events.end() && wrong->by == 1 && wrong->shot == Shot::Slow);
+        CHECK(std::count_if(events.begin(), events.end(), [](auto& e) { return e.type == Event::Pop; }) == 1);
+        CHECK(std::count_if(events.begin(), events.end(), [](auto& e) { return e.type == Event::Hit || e.type == Event::Drop; }) == 0);
+        CHECK(next(A) == 0 && next(B) == 1 && next(A) == 0 && m.adding() && m.retrying() && m.plane() == 1);
+        run(m.due(1) + 30);                                                        // a miss on the shot to add: nothing is added
+        CHECK(m.misses(1) == 2 && m.listLength() == 3 && m.listStep() == 0 && m.serving(0) && m.turn() == 1);
+        CHECK(next(A) == 0 && next(B) == 1 && next(A) == 0 && next(B) == 1);       // the third try: right, and one added
+        CHECK(m.listLength() == 4 && m.turn() == 0 && !m.retrying() && m.serving(0));
+        CHECK(next(A) == 0 && next(B, -9) == 1);                                   // too early is a miss, whatever the button
+        CHECK(m.misses(0) == 1 && m.misses(1) == 2 && m.listLength() == 4 && m.turn() == 0 && m.serving(0));   // player 1's, though the right plane's
+        CHECK(next(A) == 0 && next(B) == 1 && next(A) == 0 && next(B) == 1 && next(A) == 0);
+        CHECK(m.listLength() == 5 && m.turn() == 1 && next(B) == 0);               // the third miss ends it
+        CHECK(m.misses(1) == 3);
+        run(t + 4 * kBeat);
+        CHECK(m.finished() && m.winner() == 0);
+    }
+    for (bool rising : {false, true}) {   // nobody forgets: round and round the song, the list only grows
+        Match m(s, Mode::Copycat, 1, 1, rising);
+        Cpu one(0, 1, 0.0, 9), two(1, 2, 0.0, 9);
+        one.setLevel(Level::Perfect); two.setLevel(Level::Perfect);
+        int counted = 0;
+        bool right = true;
+        for (double x = -200; x < 5 * Song::kLoop; x += 1) {
+            one.update(m, x); two.update(m, x); m.update(x); m.takeEvents();
+            for (const SoundRequest& r : m.takeSounds())   // "1" on a bar line, of the song's own bars in every lap; then 2, 3, 4. The first turn is where the song has it
+                for (int i = 0; i < 4; ++i)
+                    if (r.tick > s.exchanges[0].hit && r.sound == s.rules[m.row(r.tick)].count[i]) { ++counted; right = right && std::fmod(Song::looped(r.tick + kBeat / 2), 4 * kBeat) == i * kBeat; }
+        }
+        if (!right || counted <= 80) std::printf("count: %d sounds, on the bar %d\n", counted, right);
+        CHECK(right && counted > 80);   // the end may cut a count short
+        CHECK(!m.tempo().rising && m.speed() == 1);
+        CHECK(!m.finished() && m.misses(0) == 0 && m.misses(1) == 0 && m.bestList() > 20);
+    }
+    static const int low[] = {4, 7, 11, 18}, high[] = {6, 10, 15, 24};
+    for (int level = 0; level < 4; ++level) {
+        int least = 1000, most = 0;   // the first time
+        for (unsigned seed = 0; seed < 30; ++seed) {
+            Match m(s, Mode::Copycat, seed % 2, 10);
+            const int me = seed / 2 % 2;
+            Cpu cpu(me, seed, 0.0), other(1 - me, seed + 1000, 0.0);
+            cpu.setLevel(static_cast<Level>(level));
+            other.setLevel(Level::Perfect);
+            size_t length = 0, before = 0;
+            for (double x = -200; x < 1e6 && !m.finished(); x += 1) {
+                cpu.update(m, x); other.update(m, x); m.update(x); m.takeSounds();
+                for (const Event& e : m.takeEvents())
+                    if (e.type == Event::Wrong) {
+                        CHECK(e.by == me);
+                        CHECK(length > before);                    // never twice at the same list: the next try goes well
+                        if (!before) least = std::min(least, static_cast<int>(length)), most = std::max(most, static_cast<int>(length));
+                        before = length;
+                    }
+                length = m.listLength();
+            }
+            CHECK(m.finished() && m.misses(me) == 10 && m.misses(1 - me) == 0);
+        }
+        std::printf("copycat, computer level %d: first forgot at a list of %d to %d\n", level, least, most);
+        CHECK(least >= low[level] && most <= high[level] + 1 && most > least);   // a player meets only every second length
+    }
+    for (bool punishing : {false, true}) {   // punishing works as in competitive
+        Match m(s, Mode::Copycat, 1);
+        m.setPunishing(punishing);
+        for (double x = -200; x < s.exchanges[0].hit; x += 1) m.update(x);
+        m.press(1, Button::A, s.exchanges[0].hit);
+const double due = m.due(1);                               // player 1's turn, from the right plane
+        for (double x = s.exchanges[0].hit; x < due; x += 1) m.update(x);
+        m.press(0, Button::A, due);
+        m.press(0, Button::A, due + 0.5 * kBeat);                  // on its way to the left one
+        CHECK(m.expected(0) && m.lost(0) == punishing);
+    }
+}
+
+// Sabotage: hits one exchange at a time, so late or early by what the test says. none: let it drop.
+static void sabotage(const Song& s) {
+    constexpr double kBeat = Match::kBeat, none = 1000;
+    for (bool rising : {false, true}) {
+        Match m(s, Mode::Versus, 1, 1000, rising);   // a challenge, so the song does not end
+        m.setSabotage(true);
+        std::vector<Outcome> all;
+        double t = -300;
+        const auto next = [&](double one, double two) {   // until the expected player has hit or missed; their number
+            while (!m.expected(0) && !m.expected(1)) m.update(t += 1);
+            const int who = m.expected(0) ? 0 : 1;
+            const double due = m.due(who), off = who ? two : one;
+            if (off == none) {
+                while (m.expected(who) && m.due(who) == due) m.update(t += 1);
+            } else {
+                t = std::max(t, due + off);
+                m.press(who, Button::A, due + off);
+            }
+            for (const Outcome& o : m.takeOutcomes()) all.push_back(o);
+            return std::pair(who, due);
+        };
+        next(0, 0);   // player 2 serves
+        CHECK(m.meter(1) == 0 && m.meter(0) == 0);
+        for (int i = 1; i < Match::kMeterFull; ++i) { next(0, 5); CHECK(m.meter(0) == i); next(0, 5); CHECK(m.meter(1) == 0 && m.meter(0) == i); }   // Good: nothing
+        CHECK(m.attacks().empty());
+        const double due = next(0, 5).second;   // the fifth Perfect
+        CHECK(m.meter(0) == 0 && m.attacks().size() == 1);
+        const Attack first = m.attacks()[0];
+        CHECK(first.victim == 1 && first.start == due + 4 * kBeat && first.end == first.start + 16 * kBeat);
+        CHECK(m.warningOn(1, first.start - 1) && !m.attackOn(1, first.start - 1) && !m.warningOn(0, first.start - 1) && m.attackOn(1, first.start) && !m.attackOn(1, first.end));
+        CHECK(m.strength(1, first.kind, first.start) == 0 && m.strength(1, first.kind, first.start + kBeat) == 1 && m.strength(1, first.kind, first.end - kBeat / 2) == 0.5f);
+        for (int i = 0; i < 40; ++i) { next(0, 5); next(0, 5); }
+        CHECK(m.attacks().size() >= 4);
+        for (size_t i = 1; i < m.attacks().size(); ++i)   // one after another, never the same twice running
+            CHECK(m.attacks()[i].victim == 1 && m.attacks()[i].start == m.attacks()[i - 1].end && m.attacks()[i].kind != m.attacks()[i - 1].kind);
+        while (next(0, 0).first != 0) {}
+        next(0, 0); next(0, 0);
+        CHECK(m.meter(0) > 0 && m.meter(1) > 0);
+        next(0, 8);                             // player 2: too late
+        CHECK(m.meter(1) == 0 && m.meter(0) > 0);
+        const int was = m.meter(1);
+        next(0, 0);                             // and their own serve after it does not count
+        CHECK(m.meter(1) == was);
+        next(none, 0);                          // player 1 lets one go
+        CHECK(m.meter(0) == 0);
+
+        Match other(s, Mode::Versus, 1, 1000, rising);   // told only what happened, as the other PC is
+        other.setSabotage(true);
+        other.setRemote(0);
+        other.setRemote(1);
+        for (const Outcome& o : all) CHECK(other.apply(o));
+        CHECK(other.attacks() == m.attacks() && other.meter(0) == m.meter(0) && other.meter(1) == m.meter(1));
+    }
+    bool seen[4] = {};
+    {
+        Match m(s, Mode::Versus, 1, 1000);
+        m.setSabotage(true);
+        Cpu one(0, 1, 0.0), two(1, 2, 0.0);
+        for (double x = -200; x < 30000; x += 1) { one.update(m, x); two.update(m, x); m.update(x); }
+        CHECK(m.attacks().size() > 10);
+        for (const Attack& a : m.attacks()) seen[static_cast<int>(a.kind)] = true;
+    }
+    CHECK(seen[0] && seen[1] && seen[2] && seen[3]);
+    // Off, or on with nobody troubled into missing: the same match, press for press and sound for sound.
+    std::vector<double> heard[2];
+    for (int on = 0; on < 2; ++on) {
+        Match m(s, Mode::Versus);
+        m.setSabotage(on != 0);
+        Cpu one(0, 1, 0.0), two(1, 2, 0.0);
+        one.setLevel(Level::Perfect); two.setLevel(Level::Perfect);
+        for (double x = -200; x < 1e6 && !m.finished(); x += 1) {
+            one.update(m, x); two.update(m, x); m.update(x);
+            for (auto& r : m.takeSounds()) { heard[on].push_back(r.sound); heard[on].push_back(r.tick); }
+            for (auto& o : m.takeOutcomes()) { heard[on].push_back(o.tick); heard[on].push_back(static_cast<int>(o.judge)); }
+        }
+        CHECK(m.finished() && m.attacks().empty() == !on && !m.attackOn(0, m.attacks().empty() ? 0 : m.attacks().back().start) && !m.attackOn(1, m.attacks().empty() ? 0 : m.attacks().back().start));
+    }
+    CHECK(heard[0] == heard[1]);
+    Match coop(s, Mode::CoopEasy);
+    coop.setSabotage(true);
+    CHECK(!coop.sabotage());
+    Match copy(s, Mode::Copycat);
+    copy.setSabotage(true);
+    CHECK(!copy.sabotage());
+    // The computer needs more hits. How much of a song a person spends sabotaged, for one who never misses.
+    for (Level level : {Level::Easy, Level::Medium, Level::Hard, Level::Master, Level::Perfect}) {
+        double beats = 0;
+        size_t count = 0;
+        for (unsigned seed = 0; seed < 40; ++seed) {
+            Match m(s, Mode::Versus, 1, 1000);
+            m.setSabotage(true);
+            const int full = Match::kCpuMeterFull[static_cast<int>(level)];
+            m.setMeterFull(0, full);
+            Cpu cpu(0, seed, 0.0), person(1, seed + 100, 0.0);
+            cpu.setLevel(level);
+            person.setLevel(Level::Perfect);
+            for (double x = -200; x < 292 * 48; x += 4) {
+                cpu.update(m, x); person.update(m, x); m.update(x); m.takeSounds(); m.takeEvents();
+                CHECK(m.meter(0) < full && m.meter(1) < Match::kMeterFull);
+                if (m.attackOn(1, x)) beats += 4 / 48.0;
+            }
+            for (const Attack& a : m.attacks()) count += a.victim == 1;
+        }
+        std::printf("against computer level %d: %.1f sabotages in 292 beats, %.0f%% of the time\n", static_cast<int>(level), count / 40.0, beats / 40 / 292 * 100);
+        CHECK(beats / 40 / 292 > 0.03 && beats / 40 / 292 < 0.4);
+    }
+    // A sabotaged computer misses about twice as often; one that never misses still does not.
+    for (Level level : {Level::Easy, Level::Medium, Level::Hard, Level::Master}) {
+        int missed[2] = {};
+        for (unsigned seed = 0; seed < 40; ++seed)
+            for (int on = 0; on < 2; ++on) {
+                Match m(s, Mode::Versus, 1, 1000);
+                m.setSabotage(on != 0);
+                Cpu weak(0, seed, 0.0), sure(1, seed + 100, 0.0);
+                weak.setLevel(level);
+                sure.setLevel(Level::Perfect);
+                for (double x = -200; x < 20000; x += 4) { weak.update(m, x); sure.update(m, x); m.update(x); m.takeSounds(); m.takeEvents(); }
+                missed[on] += m.misses(0);
+                CHECK(m.misses(1) == 0);
+            }
+        std::printf("computer level %d: %d misses, %d with sabotage on\n", static_cast<int>(level), missed[0], missed[1]);
+        CHECK(missed[1] > missed[0] * 1.4 && missed[1] < missed[0] * 2.3);
+    }
+}
+
+// Calibration: presses along a beat, with mistakes, and what is measured.
+static void calibration() {
+    unsigned seed = 1;
+    const auto noise = [&] { return seed = seed * 1664525u + 1013904223u, (seed >> 8) % 2001 / 1000.0 - 1; };   // -1 to 1
+    const auto play = [&](double late, double uneven, int leaveOut, int& ms, int wild = 0) {
+        Taps t;
+        t.secondsPerTick = 0.00687;
+        for (int k = 0; k < Taps::kBeats; ++k) {
+            const double at = Taps::beat(k) + (late + uneven * noise()) / 1000 / t.secondsPerTick;
+            if (k >= Taps::kCountIn && k < Taps::kCountIn + leaveOut) continue;
+            if (k >= Taps::kBeats - wild) { t.press(at + 0.17 / t.secondsPerTick); continue; }
+            t.press(at);
+            t.press(at + 0.05 / t.secondsPerTick);   // a bounce: only the first counts
+        }
+        return t.result(ms);
+    };
+    for (int late = Taps::kLeast; late <= Taps::kMost; late += 5) {
+        int ms = 1000;
+        CHECK(play(late, 0, 0, ms) == Taps::Fine && ms == late);
+        CHECK(play(late, 0, 6, ms) == Taps::Fine && ms == late);       // ten are enough
+        CHECK(play(late, 0, 0, ms, 4) == Taps::Fine && ms == late);    // four that went wrong are left out
+        CHECK(play(late, 0, 7, ms) == Taps::TooFew);
+        if (late > Taps::kLeast + 20 && late < Taps::kMost - 20) CHECK(play(late, 30, 0, ms) == Taps::Fine && std::abs(ms - late) <= 20);   // a person
+    }
+    int ms = 0;
+    CHECK(play(380, 0, 0, ms) == Taps::TooFar && play(-140, 0, 0, ms) == Taps::TooFar && play(100, 160, 0, ms) == Taps::Uneven);
+    Taps t;
+    CHECK(t.result(ms) == Taps::TooFew);
+}
+
 int main(int argc, char** argv) {
     const Song s = madeUp();
     edges(s);
+    lateNews(s);
+    copycat(s);
+    calibration();
+    sabotage(s);
     for (Mode mode : {Mode::CoopTraining, Mode::CoopEasy, Mode::CoopMemory}) {
         Match m(s, mode);
         std::vector<SoundRequest> sounds;

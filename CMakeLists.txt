@@ -11,7 +11,9 @@ endif()
 add_executable(test_game tests/test_game.cpp src/game.cpp)
 enable_testing()
 add_test(NAME rules COMMAND test_game)
-add_executable(test_net tests/test_net.cpp src/game.cpp src/net.cpp src/internet.cpp src/secret.cpp src/voice.cpp)
+add_executable(test_twin tests/test_twin.cpp src/twin.cpp src/game.cpp)   # TRIAL: two shuttles
+add_test(NAME twin COMMAND test_twin)
+add_executable(test_net tests/test_net.cpp src/game.cpp src/net.cpp src/internet.cpp src/secret.cpp src/voice.cpp src/clips.cpp)
 target_link_libraries(test_net PRIVATE ws2_32 iphlpapi bcrypt)
 add_test(NAME network COMMAND test_net)
 
@@ -28,13 +30,23 @@ else()
   FetchContent_MakeAvailable(SDL3)
 endif()
 
-add_executable(air-rally src/main.cpp src/game.cpp src/sound.cpp src/scene.cpp src/net.cpp src/internet.cpp src/secret.cpp src/voice.cpp src/talk.cpp)
+set(GAME_FILES src/main.cpp src/app_match.cpp src/app_menus.cpp src/app_lobby.cpp src/app_link.cpp src/app_voices.cpp src/app_calibrate.cpp src/app_tests.cpp
+    src/game.cpp src/sound.cpp src/scene.cpp src/net.cpp src/internet.cpp src/secret.cpp src/voice.cpp src/talk.cpp src/clips.cpp
+    src/twin.cpp src/app_twin.cpp)
+add_executable(air-rally ${GAME_FILES})
 target_link_libraries(air-rally PRIVATE SDL3::SDL3-static ws2_32 iphlpapi bcrypt)
 
 # The version for other players: no console window, asks for the disc by itself, without the test options in the menus.
-add_executable(air-rally-friends WIN32 src/main.cpp src/setup.cpp src/game.cpp src/sound.cpp src/scene.cpp src/net.cpp src/internet.cpp src/secret.cpp
-               src/voice.cpp src/talk.cpp packaging/air-rally.manifest)
+add_executable(air-rally-friends WIN32 ${GAME_FILES} src/setup.cpp packaging/air-rally.manifest)
 target_compile_definitions(air-rally-friends PRIVATE FOR_FRIENDS)
 target_link_libraries(air-rally-friends PRIVATE SDL3::SDL3-static ws2_32 iphlpapi bcrypt)
 target_link_options(air-rally-friends PRIVATE /ENTRY:mainCRTStartup)
 set_target_properties(air-rally-friends PROPERTIES OUTPUT_NAME "Air Rally")
+
+# See-Saw: the second stage, a program of its own.
+add_executable(test_seesaw tests/test_seesaw.cpp src/seesaw_rules.cpp)
+add_test(NAME seesaw COMMAND test_seesaw "${CMAKE_SOURCE_DIR}/build/import_seesaw")
+# sound, net and json are Air Rally's, unchanged; game.cpp is linked for its Tempo and Song.
+add_executable(see-saw src/seesaw_main.cpp src/seesaw_rules.cpp src/seesaw_scene.cpp src/game.cpp src/sound.cpp src/net.cpp src/internet.cpp
+               src/secret.cpp src/voice.cpp src/clips.cpp)
+target_link_libraries(see-saw PRIVATE SDL3::SDL3-static ws2_32 iphlpapi bcrypt)

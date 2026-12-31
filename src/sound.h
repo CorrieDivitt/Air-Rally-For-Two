@@ -17,9 +17,13 @@ public:
 
     ~Sound() { close(); }
     void load(const std::string& dir, const Song& song);   // throws with a readable message
+    // A player's own voice (16 kHz mono) under a sound number below zero; empty takes it away.
+    void own(int id, const std::vector<int16_t>& samples);
     bool open(bool muted);                                 // false: no usable sound device
     void close();
 
+    // One speed all through (1: as on the disc). path: the song stretched to it; without that file it changes pitch.
+    void setSpeed(double speed, const std::string& path = {});
     void start(double tick, bool endless = false, bool rising = false);   // begin a song at this position
     void startAt(double tick, Uint64 ns, bool endless = false, bool rising = false);   // the same, so that this position is heard at that moment
     void playMenu();                        // only the music, a little softer, round and round; carries on if it already is
@@ -29,6 +33,7 @@ public:
     void pause(bool on);
     void play(const SoundRequest& r);
     void fadeMusic(double seconds);
+    void musicLevel(float level);           // 0 to 1, of the music alone; the song runs on underneath. start() puts it back to 1
     double tickAt(Uint64 ns) const;         // the position being heard at that moment (SDL_GetTicksNS time)
 
     int bufferFrames() const { return bufferFrames_; }
@@ -55,6 +60,7 @@ private:
     std::map<int, Clip> clips_;
     Clip music_, rising_;                   // rising_: the song as it speeds up, then laps at full speed
     Clip risingOnce_;                       // the same, to the end of the song
+    Clip fixed_;                            // the song at another single speed
     Tempo tempo_;
     size_t risingFrom_ = 0, risingTo_ = 0;
     double musicGain_ = 1, effectGain_ = 1, musicStart_ = 0;
@@ -70,6 +76,7 @@ private:
     double startTick_ = 0;
     Sint64 frame_ = 0;
     float musicFade_ = 1, musicFadeStep_ = 0;
+    float level_ = 1, levelWanted_ = 1;
     double offset_ = 0, latency_ = 0, jitter_ = 0;
     bool synced_ = false;
     std::vector<std::pair<Uint64, double>> recent_;

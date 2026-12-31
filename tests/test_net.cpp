@@ -23,7 +23,7 @@ struct Side {
     double tried = -1;
     int tries = 0;
     uint64_t clock = 0, start = 0;   // this PC's clock is so far ahead
-    int me = 0, refused = 0;
+    int me = 0, refused = 0, wrong = 0, early = 0;
     double latest = 0;               // ticks
 };
 
@@ -38,13 +38,13 @@ static void song(const Song& s, Mode mode, int delay, int drop, uint16_t port, i
     side[1].clock = 7777777777777ull;
     for (int i = 0; i < 2; ++i) {
         side[i].me = i ^ hostSide;
-        side[i].link = std::make_unique<Link>(i == 0, i ? Link::Setup{} : Link::Setup{mode, true, 7, true, hostSide, true}, 42, std::vector<std::string>{"127.0.0.1"}, t + side[i].clock,
+        side[i].link = std::make_unique<Link>(i == 0, i ? Link::Setup{} : Link::Setup{mode, true, 7, true, hostSide, true, true}, 42, std::vector<std::string>{"127.0.0.1"}, t + side[i].clock,
                                               static_cast<uint16_t>(port + i), static_cast<uint16_t>(port + 1 - i));
         side[i].link->dropOneIn = drop;
     }
     side[1].link->pretendDelay(delay);   // set on one PC, used by both
     bool started = false;
-    const uint64_t limit = t + 400000 * kMs;
+    const uint64_t limit = t + 1500000 * kMs;
     for (; t < limit; t += kMs) {
         bool finished = true;
         for (Side& p : side) {
@@ -55,12 +55,14 @@ static void song(const Song& s, Mode mode, int delay, int drop, uint16_t port, i
             if (!started && p.link->host() && p.link->ready() && p.link->peerReady()) { started = true; p.link->startRound(now + 1000 * kMs, 1); }
             if (auto r = p.link->takeRound()) {
                 CHECK(p.link->side() == p.me);
-                CHECK(r->setup.mode == mode && r->setup.easy && r->setup.missLimit == 7 && r->setup.rising && r->setup.punishing);
+                CHECK(r->setup.mode == mode && r->setup.easy && r->setup.missLimit == 7 && r->setup.rising && r->setup.punishing && r->setup.sabotage);
                 p.start = r->startAt;
-                p.match = std::make_unique<Match>(s, mode, r->firstServer);
+                p.match = std::make_unique<Match>(s, mode, r->firstServer, mode == Mode::Copycat ? r->setup.missLimit : 0);
                 p.match->setRemote(1 - p.me);
                 p.match->setPunishing(true);
+                p.match->setSabotage(r->setup.sabotage);
                 p.cpu = std::make_unique<Cpu>(p.me, 5u + p.me + delay, 0.12, 0.0);
+                if (mode == Mode::Copycat) p.cpu->setLevel(Level::Easy);   // loses its points by forgetting the list
             }
             if (!p.match) { finished = false; continue; }
             const double tick = -400 + static_cast<double>(static_cast<int64_t>(now - p.start)) / 1e9 / s.secondsPerTick;
@@ -68,15 +70,16 @@ static void song(const Song& s, Mode mode, int delay, int drop, uint16_t port, i
                 p.latest = std::max(p.latest, tick - o.tick);
                 if (!p.match->apply(o)) ++p.refused;
             }
-            if (p.match->expected(p.me) && p.match->due(p.me) != p.tried && tick >= p.match->due(p.me) - 20 && !p.match->serving(p.me)) {
-                p.tried = p.match->due(p.me);
-                if (++p.tries % 9 == 0) p.match->press(p.me, Button::A, tick);   // now and then too early
+            const int plane = mode != Mode::Copycat ? p.me : p.match->turn() == p.me ? p.match->plane() : -1;
+            if (plane >= 0 && p.match->expected(plane) && p.match->due(plane) != p.tried && tick >= p.match->due(plane) - 20 && !p.match->serving(plane)) {
+                p.tried = p.match->due(plane);
+                if (++p.tries % (mode == Mode::Copycat ? 23 : 9) == 0) p.match->press(p.me, Button::A, tick);   // now and then too early; a list is played again and again until it is right
             }
             p.cpu->update(*p.match, tick);
             p.match->update(tick);
             for (const Outcome& o : p.match->takeOutcomes()) p.link->send(o, now);
             p.match->takeSounds();
-            p.match->takeEvents();
+            for (const Event& e : p.match->takeEvents()) p.wrong += e.type == Event::Wrong, p.early += e.type == Event::Early;
             finished = finished && p.match->finished();
         }
         if (finished) break;
@@ -90,8 +93,17 @@ static void song(const Song& s, Mode mode, int delay, int drop, uint16_t port, i
     CHECK(same(side[0].match->tally(0), side[1].match->tally(0)) && same(side[0].match->tally(1), side[1].match->tally(1)));
     CHECK(side[0].match->tally(0).perfect > 10 && side[0].match->tally(1).perfect > 10);
     CHECK(apart < 2);
+    CHECK(side[0].match->attacks() == side[1].match->attacks() && (mode == Mode::Copycat || side[0].match->attacks().empty() == (mode != Mode::Versus)));
+    CHECK(side[0].match->listLength() == side[1].match->listLength() && side[0].match->listStep() == side[1].match->listStep() && side[0].match->bestList() == side[1].match->bestList() && side[0].match->turn() == side[1].match->turn());
+    CHECK((mode == Mode::Copycat) == (side[0].match->bestList() > 0) && side[0].wrong == side[1].wrong && side[0].early == side[1].early);
+    if (mode == Mode::Copycat) {
+        CHECK(side[0].wrong > 0 && side[0].match->bestList() >= 4);
+        std::printf("copycat: longest list %d, wrong shots %d, sabotages %d, on both\n", side[0].match->bestList(), side[0].wrong, static_cast<int>(side[0].match->attacks().size()));
+    }
+    CHECK(side[0].match->meter(0) == side[1].match->meter(0) && side[0].match->meter(1) == side[1].match->meter(1));
+    if (mode == Mode::Versus) std::printf("sabotages, the same on both: %d\n", static_cast<int>(side[0].match->attacks().size()));
     std::printf("%s, %3d ms each way, 1 in %d lost: songs %.2f ms apart, latest news %.0f ms, misses %d-%d\n",
-                mode == Mode::Versus ? "versus" : "co-op ", delay, drop, apart,
+                mode == Mode::Versus ? "versus" : mode == Mode::Copycat ? "copy  " : "co-op ", delay, drop, apart,
                 std::max(side[0].latest, side[1].latest) * s.secondsPerTick * 1000, side[0].match->misses(0), side[0].match->misses(1));
     side[1].link.reset();
     for (int i = 0; i < 200 && !side[0].link->ended(); ++i) side[0].link->update((t += kMs));
@@ -101,7 +113,7 @@ static void song(const Song& s, Mode mode, int delay, int drop, uint16_t port, i
 int main() {
     const Song s = madeUp();
     uint16_t port = 47900;
-    for (Mode mode : {Mode::Versus, Mode::CoopTraining, Mode::CoopEasy})
+    for (Mode mode : {Mode::Versus, Mode::Copycat, Mode::CoopTraining, Mode::CoopEasy})
         for (int delay : {0, 40, 100})
             for (int drop : {0, 4}) song(s, mode, delay, drop, port += 2);
     for (int late : {300, 1200, 2500}) song(s, Mode::Versus, 50, 0, port += 2, late);   // the one with the delay setting was there first
@@ -171,7 +183,7 @@ int main() {
         b.setReady();
         run(50);
         CHECK(a.peerReady());
-        const Link::Setup other{Mode::CoopMemory, true, 0, true, 1, true};
+        const Link::Setup other{Mode::CoopMemory, true, 0, true, 1, true, true};
         a.setSetup(other);
         CHECK(!a.peerReady());          // not for this match
         a.setReady();
@@ -246,6 +258,79 @@ int main() {
         for (int i = 0; i < 30; ++i, t += 1000000) { a.update(t); c.update(t); }
         const auto got = c.takeVoice();
         CHECK(got.size() == 2 && got[1].number == f[1].number && got[1].start == f[1].start && got[1].step == f[1].step && got[1].data == f[1].data && a.takeVoice().empty());
+    }
+    {   // own voices: tidied recordings, and pieces from the other PC that cannot be trusted
+        const auto tone = [](ClipSamples& c, size_t from, size_t n, double loud) { for (size_t i = from; i < from + n; ++i) c[i] = static_cast<int16_t>(loud * std::sin(i * 6.283185307 * 440 / kVoiceRate)); };
+        const auto peak = [](const ClipSamples& c) { int p = 0; for (int16_t s : c) p = std::max(p, std::abs(static_cast<int>(s))); return p; };
+        const auto level = [](const ClipSamples& c) { double s = 0; for (int16_t x : c) s += double(x) * x; return std::sqrt(s / c.size()); };
+        ClipSamples raw(kVoiceRate * 2, 0);
+        for (size_t i = 0; i < raw.size(); ++i) raw[i] = static_cast<int16_t>(int(i * 7919 % 61) - 30);   // faint noise
+        tone(raw, kVoiceRate / 2, kVoiceRate / 4, 900);                                                  // a quiet voice after half a second
+        ClipSamples c = finishClip(raw, kClipMost[kSlowClip]);
+        CHECK(c.size() >= kVoiceRate / 4 - 200 && c.size() <= kVoiceRate / 4 + 200);   // the silence is off at both ends
+        CHECK(std::abs(level(ClipSamples(c.begin(), c.begin() + 320)) - 5000) < 800);  // loud from the start
+        CHECK(c.front() == 0 && c.back() == 0 && std::abs(level(c) - 5000) < 500);
+        tone(raw, kVoiceRate / 2, kVoiceRate, 32000);                                  // too loud and too long
+        c = finishClip(raw, kClipMost[kFastClip]);
+        CHECK(c.size() == kClipMost[kFastClip] && peak(c) <= 30000 && std::abs(level(c) - 5000) < 500);
+        ClipSamples spike(8000, 0);
+        tone(spike, 1000, 4000, 600);
+        spike[3000] = 32767;                                                           // evening out must not clip
+        CHECK(peak(finishClip(spike, 8000)) <= 30001);
+        ClipSamples quiet(kVoiceRate, 0);
+        for (size_t i = 0; i < quiet.size(); ++i) quiet[i] = static_cast<int16_t>(int(i * 7919 % 61) - 30);
+        CHECK(finishClip(quiet, 8000).empty() && finishClip({}, 8000).empty() && finishClip(ClipSamples(100, 9000), 8000).empty());
+        const std::vector<uint8_t> wav = wavFile(c);
+        CHECK(wav.size() == 44 + c.size() * 2 && std::memcmp(wav.data(), "RIFF", 4) == 0 && wav[40] == ((c.size() * 2) & 255));
+
+        ClipSet full;
+        for (int k = 0; k < kClips; ++k) { full[k].assign(clipMost(k), 0); tone(full[k], 0, clipMost(k), 8000); }
+        const std::vector<uint8_t> block = packClips(full);
+        ClipSet back;
+        CHECK(block.size() <= kMostClipBlock && unpackClips(block, back));
+        for (int k = 0; k < kClips; ++k) CHECK(back[k].size() == full[k].size() && std::abs(level(back[k]) - level(full[k])) < 300);
+        CHECK(packClips(ClipSet{}).empty() && !unpackClips({}, back));
+        const auto bad = [&](std::vector<uint8_t> x) { ClipSet keep; return !unpackClips(x, keep) && keep[0].empty() && keep[2].empty(); };
+        std::vector<uint8_t> x = block; x[0] = 7; CHECK(bad(x));
+        x = block; x[0] = 2; CHECK(bad(x));                          // bytes left over
+        x = block; x[1] = 7; CHECK(bad(x));                          // no such clip
+        x = block; x[5] = 1; CHECK(bad(x));                          // a length far too large
+        x = block; x.pop_back(); CHECK(bad(x));
+        ClipSet one; one[0] = ClipSamples(400, 1000);
+        x = packClips(one); x[0] = 2; x.insert(x.end(), x.begin() + 1, x.end()); CHECK(bad(x));   // the same clip twice
+        for (size_t n = 0; n < 40; ++n) CHECK(bad({block.begin(), block.begin() + n}));
+
+        const uint16_t n = clipPieces(block.size());
+        ClipReceiver r;
+        const auto put = [&](const std::vector<uint8_t>& p) { return r.put(p.data(), p.size()); };
+        CHECK(n > 30 && !put({}) && !put({1, 2, 3, 4, 5, 6}));
+        CHECK(!put(clipPiece(block, 1)) && r.got() == 0);             // one is missing
+        std::vector<uint8_t> p = clipPiece(block, 0);
+        x = p; x.push_back(0); CHECK(!put(x));                        // too large
+        x = p; x.pop_back(); CHECK(!put(x));                          // too short
+        x = p; x[2] = 0x10; CHECK(!put(x));                           // says it is a megabyte
+        CHECK(put(p) && !put(p) && r.got() == 1 && !r.clips());       // repeated
+        x = clipPiece(block, 1); x[0] ^= 1; CHECK(!put(x));           // another size in the middle
+        CHECK(!put(clipPiece(block, 3)));
+        for (uint16_t i = 1; i + 1 < n; ++i) CHECK(put(clipPiece(block, i)));
+        CHECK(!r.clips() && put(clipPiece(block, n - 1)) && r.clips() && (*r.clips())[2].size() == kClipMost[2] && !put(p) && !put(clipPiece(block, n - 1)));
+        ClipReceiver rubbish;
+        const std::vector<uint8_t> junk(2000, 9);
+        for (uint16_t i = 0; i < clipPieces(junk.size()); ++i) { const auto q = clipPiece(junk, i); rubbish.put(q.data(), q.size()); }
+        CHECK(!rubbish.clips() && !rubbish.put(p.data(), p.size()));
+
+        Link a(true, {}, 1, {}, 0, 47996, 47997), b(false, {}, 1, {"127.0.0.1"}, 0, 47997, 47996);
+        a.dropOneIn = b.dropOneIn = 5;
+        a.offerClips(block);
+        b.offerClips(packClips(one));
+        uint64_t t = 1;
+        for (; t < 500000000; t += 1000000) { a.update(t); b.update(t); }
+        a.holdClips(true); b.holdClips(true);                         // held in a match: nothing more arrives
+        for (; t < 600000000; t += 1000000) { a.update(t); b.update(t); }
+        a.holdClips(false); b.holdClips(false);
+        for (; t < 6000000000ull && !(a.clipsDelivered() && b.clipsDelivered()); t += 1000000) { a.update(t); b.update(t); }
+        CHECK(a.clipsDelivered() && b.clipsDelivered() && a.theirClips() && b.theirClips() && !a.ended() && !b.ended());
+        if (a.theirClips() && b.theirClips()) CHECK((*b.theirClips())[1].size() == kClipMost[kSlowClip] && (*a.theirClips())[0].size() == 400 && (*a.theirClips())[1].empty());
     }
     {   // sealing
         KeyPair a, b, c;

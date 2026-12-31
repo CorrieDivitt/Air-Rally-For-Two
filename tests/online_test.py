@@ -20,7 +20,7 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXE = os.path.join(ROOT, "build", "cmake", "Release", "air-rally.exe")
+EXE = os.environ.get("AIR_RALLY_EXE") or os.path.join(ROOT, "build", "cmake", "Release", "air-rally.exe")   # another build to test
 COOKIE = 0x2112A442
 
 

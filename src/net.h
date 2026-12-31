@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "clips.h"
 #include "game.h"
 #include "internet.h"
 #include "secret.h"
@@ -23,7 +24,7 @@ class Link {
 public:
     static constexpr uint16_t kPort = 47810;
 
-    struct Setup { Mode mode = Mode::Versus; bool easy = false; int missLimit = 0; bool rising = false; int hostSide = 0; bool punishing = false; bool operator==(const Setup&) const = default; };   // hostSide: 0 = the host plays on the left
+    struct Setup { Mode mode = Mode::Versus; bool easy = false; int missLimit = 0; bool rising = false; int hostSide = 0; bool punishing = false; bool sabotage = false; bool operator==(const Setup&) const = default; };   // hostSide: 0 = the host plays on the left
     struct Round { uint32_t number = 0; uint64_t startAt = 0; Setup setup; int firstServer = 1; };  // startAt: this PC's clock
     struct PeerTick { double tick; uint64_t at; };
 
@@ -75,6 +76,12 @@ public:
     std::vector<std::string> takeTexts() { return std::exchange(texts_, {}); }
     bool allHeard() const { return heardByThem_ == said_.size(); }
 
+    // Own voices: a block from packClips, sent piece by piece until the other side has all of it. Theirs stay in memory.
+    void offerClips(std::vector<uint8_t> block) { if (block.size() <= kMostClipBlock) clips_ = std::move(block); }
+    void holdClips(bool hold) { holdClips_ = hold; }      // not during a match
+    const ClipSet* theirClips() const { return theirs_.clips(); }   // only once all of them are here
+    bool clipsDelivered() const { return clipAcked_ >= clipPieces(clips_.size()); }
+
     // Voice goes in packets of its own, and a lost one is not sent again: it would come too late.
     void sendVoice(const VoiceFrame& f);
     std::vector<VoiceFrame> takeVoice() { return std::exchange(voice_, {}); }
@@ -114,6 +121,11 @@ private:
     uint64_t sealed_ = 0;                                 // counts every packet, so that no two are sealed alike
     std::vector<std::string> said_, texts_;
     std::vector<VoiceFrame> voice_;
+    std::vector<uint8_t> clips_;
+    ClipReceiver theirs_;
+    uint16_t clipAcked_ = 0, clipNext_ = 0;
+    uint64_t clipSent_ = 0;
+    bool holdClips_ = false;
     uint32_t heardByThem_ = 0, heard_ = 0;
 
     bool host_;

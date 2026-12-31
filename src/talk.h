@@ -21,6 +21,7 @@ public:
     bool micOpen() const { return mic_; }
     std::string micName() const;
     std::vector<VoiceFrame> listen(Send how);   // what is to be sent now
+    std::vector<int16_t> read();                 // everything heard since the last time, for recording a clip
     bool sending() const { return SDL_GetTicksNS() < sentAt_ + 200000000 && sentAt_; }
 
     bool openSpeaker();

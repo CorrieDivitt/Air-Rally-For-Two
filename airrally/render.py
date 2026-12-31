@@ -17,7 +17,7 @@ BLOCK = 32              # 1 ms: how often volume, pitch and envelope are updated
 TIMEBASE = 48
 SILENCE = -904.0        # envelope floor, in 0.1 dB
 ATTACK_TABLE = (0, 1, 5, 14, 26, 38, 51, 63, 73, 84, 92, 100, 109, 116, 123, 127, 132, 137, 143)
-UNSUPPORTED = ("tie", "porta_key", "porta_switch", "porta_time", "sweep_pitch", "mod_depth", "lpf_cutoff",
+UNSUPPORTED = ("tie", "mod_depth", "mod_type", "mod_delay", "mod_speed", "mod_range", "lpf_cutoff",
                "biquad_type", "biquad_value", "damper", "main_send", "fx_send_a", "fx_send_b", "fx_send_c",
                "velocity_range", "monophonic", "env_hold", "surround_pan", "mute", "env_reset", "timebase")
 MAX_COMMANDS = 10000
@@ -69,6 +69,11 @@ class Track:
         self.bend_range = 2
         self.attack = self.decay = self.sustain = self.release = None
         self.variables = {}
+        # Pitch slides: a sweep (in semitones) that dies away, and gliding from the key named before.
+        self.sweep = 0.0
+        self.porta = False
+        self.porta_key = 60
+        self.porta_time = 0
         self.volume = Param(127)
         self.volume2 = Param(127)
         self.main_volume = Param(127)
@@ -115,13 +120,24 @@ class Voice:
         self.decay = inst["decay"] if track.decay is None else track.decay
         self.sustain = inst["sustain"] if track.sustain is None else track.sustain
         self.release = inst["release"] if track.release is None else track.release
-        self.end = t + (len(wave["channels"][0]) / wave["rate"]) / self.ratio(t)
+        self.sweep, self.sweep_seconds = track.sweep, 0.0
+        if track.porta:
+            self.sweep += track.porta_key - key
+            track.porta_key = key
+        if self.sweep:
+            if track.porta_time:   # NW4R: time grows with the square of the setting and with the distance, in 5 ms steps
+                self.sweep_seconds = int(track.porta_time ** 2 * abs(self.sweep)) // 32 * 0.005
+            else:                  # over the length of the note
+                self.sweep_seconds = gate or 0.0
+        self.end = t + (len(wave["channels"][0]) / wave["rate"]) / self.ratio(t + self.sweep_seconds if self.sweep > 0 else t)
         if wave["loop"]:
             self.end = math.inf if gate is None else t + gate + 1.0
 
     def ratio(self, t):
         tr = self.track
         semitones = self.key - self.inst["key"] + tr.transpose + tr.bend.at(t) / 128.0 * tr.bend_range
+        if self.sweep_seconds > 0 and t < self.start + self.sweep_seconds:
+            semitones += self.sweep * (1.0 - (t - self.start) / self.sweep_seconds)
         return 2.0 ** (semitones / 12.0) * self.inst["tune"]
 
 
@@ -136,6 +152,7 @@ class Sequencer:
         self.bank = bank
         self.waves = waves
         self.seed = seed
+        self.speed = 1.0    # of every sequence: the song's tempo over the tempo the sequences are written at
         self.globals = {}
         self.sounds = []
         self.queue = []
@@ -177,7 +194,7 @@ class Sequencer:
 
     def _step(self, tr, t):
         sound = tr.sound
-        tick = 60.0 / (getattr(sound, "tempo", 120) * TIMEBASE)
+        tick = 60.0 / (getattr(sound, "tempo", 120) * self.speed * TIMEBASE)
         for _ in range(MAX_COMMANDS):
             c = rseq.decode(self.body, tr.pc)
             tr.pc = c.next
@@ -232,7 +249,7 @@ class Sequencer:
                         tr.loops.pop()
             elif n == "tempo":
                 sound.tempo = args[0]
-                tick = 60.0 / (args[0] * TIMEBASE)
+                tick = 60.0 / (args[0] * self.speed * TIMEBASE)
             elif n == "program":
                 tr.program = args[0]
             elif n == "note_wait":
@@ -246,6 +263,14 @@ class Sequencer:
                 tr.bend_range = args[0]
             elif n == "transpose":
                 tr.transpose = args[0]
+            elif n == "sweep_pitch":
+                tr.sweep = args[0] / 64.0
+            elif n == "porta_key":
+                tr.porta_key, tr.porta = args[0] + tr.transpose, True
+            elif n == "porta_switch":
+                tr.porta = bool(args[0])
+            elif n == "porta_time":
+                tr.porta_time = args[0]
             elif n in ("attack", "decay", "sustain", "release"):
                 setattr(tr, n, args[0])
             elif n == "priority":

@@ -47,6 +47,16 @@ std::vector<VoiceFrame> Talk::listen(Send how) {
     return out;
 }
 
+std::vector<int16_t> Talk::read() {
+    std::vector<int16_t> out;
+    const int bytes = mic_ ? SDL_GetAudioStreamAvailable(mic_) : 0;
+    if (bytes <= 0) return out;
+    out.resize(bytes / 2);
+    const int got = SDL_GetAudioStreamData(mic_, out.data(), static_cast<int>(out.size() * 2));
+    out.resize(got > 0 ? got / 2 : 0);
+    return out;
+}
+
 bool Talk::openSpeaker() {
     if (speaker_) return true;
     speaker_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &kVoiceSpec, feed, this);
