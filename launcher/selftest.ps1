@@ -7,6 +7,7 @@ $script:Fails = 0; $script:Count = 0
 function Check([string]$name, $ok) { $script:Count++; if ($ok) { Write-Host "  ok    $name" } else { $script:Fails++; Write-Host "  FAIL  $name" } }
 $root = Join-Path $Work "Air Rally & it's (a) test"      # a folder name that breaks careless quoting
 [void][IO.Directory]::CreateDirectory($root)
+$root = [IO.Path]::GetFullPath($root)      # a long user name makes TEMP a short path (NAME~1); the launcher uses the full one
 Copy-Item -Path (Join-Path $Release '*') -Destination $root -Recurse
 foreach ($f in 'launcher.ps1', 'core.ps1', 'window.xaml') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $root 'launcher') -Force }
 try {
