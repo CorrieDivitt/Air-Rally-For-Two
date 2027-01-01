@@ -31,8 +31,18 @@ T: chat    V: hold to talk    F2: mute yourself    F3: mute your friend
 Voice chat is off until you turn it on, in the launcher or in the lobby.
 
 IF SOMETHING GOES WRONG
-Launcher, Help, "Make a report", and send the zip file it makes to whoever gave
-you the game. Names, folders, game codes and addresses are taken out of it.
+Launcher, Help, "Report a bug". It makes a zip file with the logs and opens a
+page on GitHub with the details filled in: drag the zip into it, say what
+happened, and send it. Names, folders, game codes and addresses are taken out.
+Without a GitHub account, send the zip to whoever gave you the game.
+
+NEW VERSIONS
+When it starts, the launcher asks GitHub whether there is a newer version and
+shows a button if so. To play together, both need the same version. Extract the
+new zip over your game folder: settings, voices and the installed game stay.
+
+SOURCE CODE
+https://github.com/CorrieDivitt/Air-Rally-2P (licence: GPL 3 or later)
 
 REMOVE IT
 Delete the folder, and the shortcut if you made one. Nothing is installed

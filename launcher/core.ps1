@@ -3,7 +3,9 @@
 # handling there follows ps2-native-recomp (MIT). See NOTICES.md.
 
 $script:AppName = 'Air Rally for two'
-$script:AppVersion = '0.9'
+$script:AppVersion = '0.9.1'
+$script:Web = 'https://github.com/CorrieDivitt/Air-Rally-2P'
+$script:LatestUrl = 'https://api.github.com/repos/CorrieDivitt/Air-Rally-2P/releases/latest'
 $script:LogFile = ''
 $script:ChildSeq = 0
 $script:HelperId = -1     # the game listing what is connected, not being played
@@ -320,6 +322,57 @@ function New-Report($paths, [string]$appLine) {
         } finally { $za.Dispose() }
     } finally { $stream.Dispose() }
     $zip
+}
+
+# The address of a new issue with the details filled in. The player reads it, adds the zip and sends it, or not.
+# Windows does not open much longer addresses than 2000 characters, so only the last errors that fit go along.
+function Get-IssueUrl($paths, [string]$appLine, [string]$zipName) {
+    $hide = { param($t) Hide-Addresses (Protect-Text $t $paths.Root) }
+    $system = @((Get-SystemText $paths) -split "`r`n" | Where-Object { $_ -notlike 'Sound:*' }) -join "`n"
+    $head = "**What happened?**`n(Please describe it here: what did you do, and what did you see or hear?)`n`n" +
+        "**Report file**`nPlease drag ``$zipName`` from the folder that just opened into this box.`n`n" +
+        "**Details**`n" + (& $hide "$appLine`n$system")
+    $make = { param($body) "$script:Web/issues/new?title=$([Uri]::EscapeDataString('Problem: '))&body=$([Uri]::EscapeDataString($body))" }
+    $errors = @()
+    foreach ($f in 'launcher.log', '..\setup-log.txt', '..\network-log.txt') {
+        $f = Join-Path $paths.Logs $f
+        if (Test-Path -LiteralPath $f) { $errors += @((Read-Capped $f 64KB) -split '\r?\n' | Where-Object { $_ -cmatch 'ERROR|FATAL|ended with code (?!0\b)|exit code (?!0\b)|LOST|DIFFERENT' } | Select-Object -Last 4) }
+    }
+    $url = & $make $head
+    $tail = ''
+    for ($i = $errors.Count - 1; $i -ge 0; $i--) {
+        $line = (& $hide $errors[$i]) -replace '`', "'"
+        if ($line.Length -gt 300) { $line = $line.Substring(0, 300) }
+        $longer = "$line`n$tail"
+        $try = & $make "$head`n`n**Last errors**`n``````$("`n")$longer``````"
+        if ($try.Length -gt 1950) { break }
+        $tail = $longer; $url = $try
+    }
+    $url
+}
+
+# ------------------------------------------------------------------ is there a newer version?
+# Asks GitHub for the latest release, once per start and in the background. Nothing about the player is sent. No answer: nothing is said.
+function Start-VersionCheck {
+    Add-Type -AssemblyName System.Net.Http
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $http = New-Object Net.Http.HttpClient
+    $http.Timeout = [TimeSpan]::FromSeconds(10)
+    $http.MaxResponseContentBufferSize = 1MB
+    [void]$http.DefaultRequestHeaders.UserAgent.TryParseAdd('Air-Rally-launcher')
+    @{ Http = $http; Task = $http.GetStringAsync($script:LatestUrl) }
+}
+# $null while waiting; otherwise Ok (GitHub answered) and New (the newer version, or '')
+function Receive-VersionCheck($check) {
+    if (-not $check.Task.IsCompleted) { return $null }
+    try {
+        if ($check.Task.Status -ne 'RanToCompletion') { return @{ Ok = $false; New = '' } }
+        $tag = [string](ConvertFrom-Json $check.Task.Result).tag_name
+        if ($tag -notmatch '^v?(\d{1,4}(\.\d{1,4}){1,3})$') { return @{ Ok = $false; New = '' } }
+        $new = $Matches[1]
+        @{ Ok = $true; New = $(if ([Version]$new -gt [Version]$script:AppVersion) { $new } else { '' }) }
+    } catch { @{ Ok = $false; New = '' } }
+    finally { $check.Http.Dispose() }
 }
 
 # ------------------------------------------------------------------ remove

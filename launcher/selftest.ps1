@@ -19,6 +19,39 @@ try {
         $clock.Elapsed.TotalSeconds
     }
 
+    $script:Opened = @()
+    function Open-Page([string]$url) { $script:Opened += $url }
+    function Open-Folder([string]$path, [switch]$Select) { $script:Opened += "folder $path" }
+    function New-DesktopShortcut([string]$r, [string]$n, [string]$d) { $script:Opened += "shortcut $n"; 'made' }
+
+    Write-Host 'Help and new versions'
+    $rows = @($U.HelpRight.Children | ForEach-Object { $_.Child.Children } | Where-Object { $_ -is [Windows.Controls.Button] })
+    $press = { param($n) $b = @($rows | Where-Object { [Windows.Automation.AutomationProperties]::GetName($_) -like "*: $n" })[0]; $b.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+    Check 'every row has a button' ($rows.Count -eq 6)
+    & $press 'Game folder'; & $press 'Source code'; & $press 'Desktop shortcut'; Close-Sheet
+    Check 'folder, source code and shortcut' (($script:Opened -join '|') -eq "folder $root|$script:Web|shortcut $script:AppName")
+    & $press 'Your own voices'; $none = $U.SheetTitle.Text; Close-Sheet
+    [void][IO.Directory]::CreateDirectory((Join-Path $root 'voices')); & $press 'Your own voices'
+    Check 'own voices, with and without recordings' ($none -eq 'No recordings yet' -and $script:Opened[-1] -eq "folder $(Join-Path $root 'voices')")
+    [IO.Directory]::Delete((Join-Path $root 'voices'))
+    & $press 'Remove the game'; $ask = $U.SheetTitle.Text; Close-Sheet
+    Check 'removing asks first' ($ask -eq 'Remove the game?')
+    $web = New-Object Net.HttpListener; $web.Prefixes.Add('http://localhost:47890/'); $web.Start()
+    $script:LatestUrl = 'http://localhost:47890/'
+    $answer = { param($code, $text, $asked)
+        $script:S.Newer = ''; Show-When $U.BtnNewer $false; Close-Sheet; $U.SheetTitle.Text = ''
+        if ($asked) { & $press 'New version' } else { Start-AskingVersion }
+        $c = $web.GetContext(); $c.Response.StatusCode = $code
+        $b = [Text.Encoding]::UTF8.GetBytes($text); $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close()
+        for ($i = 0; $i -lt 100 -and $script:S.Version; $i++) { Start-Sleep -Milliseconds 30; Update-Version }
+        "$($U.BtnNewer.Visibility) $($U.SheetTitle.Text)" }
+    try {
+        Check 'a newer version shows its button' ((& $answer 200 '{"tag_name":"v99.1"}' $false) -eq 'Visible ' -and $U.BtnNewer.Content -eq 'Get version 99.1')
+        Check 'the same or an older one does not' ((& $answer 200 "{`"tag_name`":`"v$script:AppVersion`"}" $false) -eq 'Collapsed ' -and (& $answer 200 '{"tag_name":"0.1"}' $false) -eq 'Collapsed ')
+        Check 'no release, or nonsense: nothing is said' ((& $answer 404 '{}' $false) -eq 'Collapsed ' -and (& $answer 200 '{"tag_name":"9.9; calc"}' $false) -eq 'Collapsed ' -and (& $answer 200 'x' $false) -eq 'Collapsed ')
+        Check 'asked for: always an answer' ((& $answer 200 "{`"tag_name`":`"v$script:AppVersion`"}" $true) -eq 'Collapsed You have the newest version' -and (& $answer 404 '{}' $true) -eq 'Collapsed Could not check' -and (& $answer 200 '{"tag_name":"v99.1"}' $true) -eq 'Visible Version 99.1 is out')
+    } finally { $web.Close(); Close-Sheet }
+
     Write-Host 'Settings and controls'
     $f = $script:P.Settings
     [IO.File]::WriteAllText($f, "delay_ms -35`npicture_late_ms 0`nvoice_volume 50`nkey_0 20`npad_1 101`ndevice_2 2`n")
@@ -106,7 +139,14 @@ try {
 
     Write-Host 'Report and removal'
     [IO.File]::WriteAllText((Join-Path $root 'network-log.txt'), "from 81.23.4.5:47800 code AB12-CD34-EF56 by $env:USERNAME in $root")
-    $zip = New-Report $script:P 'test'
+    [void][IO.Directory]::CreateDirectory($script:P.Logs)
+    Add-Content -LiteralPath (Join-Path $script:P.Logs 'launcher.log') -Value ((1..40 | ForEach-Object { "ERROR $_ from 81.23.4.5:47800 by $env:USERNAME in $root " + ('x' * 90) }) -join "`r`n") -Encoding UTF8
+    $script:Opened = @(); New-HelpReport
+    $zip = @(Get-ChildItem -LiteralPath $script:P.Reports -Filter '*.zip')[-1].FullName
+    $url = $script:Opened[1]; $said = [Uri]::UnescapeDataString($url)
+    Check 'a bug report shows the zip and opens the page' ($script:Opened[0] -eq "folder $zip" -and $url.StartsWith("$script:Web/issues/new?title=") -and $url.Length -lt 2000)
+    Check 'with the details and the last error' ($said -match [regex]::Escape([IO.Path]::GetFileName($zip)) -and $said -match "$([regex]::Escape($script:AppVersion))" -and $said -match 'Windows:' -and $said -match 'ERROR 40')
+    Check 'and no names, folders or addresses' (-not ($said -match '81\.23' -or $said -match [regex]::Escape($env:USERNAME) -or $said -match [regex]::Escape($root)))
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $z = [IO.Compression.ZipFile]::OpenRead($zip)
     $all = foreach ($e in $z.Entries) { $r = New-Object IO.StreamReader($e.Open()); $r.ReadToEnd(); $r.Dispose() }

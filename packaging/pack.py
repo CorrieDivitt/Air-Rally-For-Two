@@ -89,6 +89,7 @@ def main():
     shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(licences, "air-rally.txt"))
     with open(os.path.join(licences, "about.txt"), "w", encoding="utf-8") as f:
         f.write("Air Rally for two: GPL-3.0-or-later (air-rally.txt). Uses SDL 3.4.10 (zlib licence, https://libsdl.org).\n"
+                "Its source code: https://github.com/CorrieDivitt/Air-Rally-2P\n"
                 "In the folder tools, unchanged programs of others:\n"
                 "nodtool %s: MIT or Apache-2.0, https://github.com/encounter/nod\n"
                 "%s: GPL-3.0 (ffmpeg.txt), program and source from https://www.gyan.dev/ffmpeg/builds\n"

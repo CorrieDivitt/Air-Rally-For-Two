@@ -173,6 +173,7 @@
               </Grid>
               <TextBlock x:Name="BrandVersion" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,4,0,0"/>
             </StackPanel>
+            <Button x:Name="BtnNewer" Style="{StaticResource Alt}" FontSize="13" Padding="12,4" Margin="14,4,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
           </DockPanel>
 
           <Border x:Name="Card" Grid.Row="1" Margin="28,0,28,0" Height="468" VerticalAlignment="Top" CornerRadius="20" BorderBrush="#14283C" BorderThickness="4" Background="{StaticResource Page}">
@@ -233,7 +234,7 @@
                       <TextBlock Style="{StaticResource P}" Text="Your disc image is not changed. You can try again, or make a report and send it to whoever gave you the game." Margin="0,0,0,16"/>
                       <WrapPanel>
                         <Button x:Name="BtnRetry" Style="{StaticResource Primary}" Content="Try again" Margin="0,0,12,8"/>
-                        <Button x:Name="BtnFailReport" Style="{StaticResource Alt}" Content="Make a report" Margin="0,0,12,8"/>
+                        <Button x:Name="BtnFailReport" Style="{StaticResource Alt}" Content="Report a bug" Margin="0,0,12,8"/>
                         <Button x:Name="BtnFailOther" Style="{StaticResource Alt}" Content="Choose another" Margin="0,0,0,8"/>
                       </WrapPanel>
                     </StackPanel>
@@ -279,8 +280,8 @@
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel Margin="40,26,22,16">
                   <TextBlock Style="{StaticResource H1}" Text="Something wrong?"/>
-                  <TextBlock Style="{StaticResource P}" Text="Make a report and send the file to whoever gave you the game. It holds logs and settings. Your name, folders, game codes and internet addresses are taken out, and nothing is sent by itself."/>
-                  <Button x:Name="BtnReport" Style="{StaticResource Primary}" Content="Make a report" HorizontalAlignment="Left" Margin="0,14,0,8"/>
+                  <TextBlock Style="{StaticResource P}" Text="This makes a zip file with the logs and settings and opens a page on GitHub with the details filled in. Drag the zip into it and say what happened. The page is public and needs a GitHub account; your name, folders, game codes and internet addresses are taken out. Nothing is sent until you send it there."/>
+                  <Button x:Name="BtnReport" Style="{StaticResource Primary}" Content="Report a bug" HorizontalAlignment="Left" Margin="0,14,0,8"/>
                   <TextBlock x:Name="ReportDone" Style="{StaticResource P}" Visibility="Collapsed"/>
                   <TextBlock Style="{StaticResource H2}" Text="Cannot reach a friend?" Margin="0,16,0,4"/>
                   <TextBlock Style="{StaticResource P}" Text="Let Windows allow the game on your network when it asks. Online, one of you hosts and sends the code; if the game then shows a code to send back, send it."/>

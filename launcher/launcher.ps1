@@ -57,7 +57,7 @@ try { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri((J
 $U.BrandVersion.Text = "for two  $script:AppVersion"
 
 $script:Motion = [Windows.SystemParameters]::ClientAreaAnimation -and -not $script:Testing
-$script:S = @{ Install = 'nodisc'; Source = ''; Found = ''; Reason = ''; Child = $null; Job = ''; InstallLog = ''; FailText = ''; GameProc = $null; Loading = $false; SettingUi = @{}; Tab = ''; Helper = $null; Devices = (New-DeviceList); Asking = $null; ControlNote = @('', ''); Talk = '1' }
+$script:S = @{ Install = 'nodisc'; Source = ''; Found = ''; Reason = ''; Child = $null; Job = ''; InstallLog = ''; FailText = ''; GameProc = $null; Loading = $false; SettingUi = @{}; Tab = ''; Helper = $null; Devices = (New-DeviceList); Asking = $null; ControlNote = @('', ''); Talk = '1'; Version = $null; Asked = $false; Newer = '' }
 
 function New-Brush([string]$c) { [Windows.Media.BrushConverter]::new().ConvertFromString($c) }
 function Show-When($element, [bool]$on) { $element.Visibility = $(if ($on) { 'Visible' } else { 'Collapsed' }) }
@@ -572,14 +572,16 @@ function Update-Game {
     if ($code -ne 0) { Show-CrashOffer }
 }
 function Show-CrashOffer {
-    Show-Sheet 'The game stopped unexpectedly' 'Would you like to make a report? It is a zip file on your PC with the logs and your settings. Nothing is sent by itself.' @(
-        @{ Text = 'Not now' }, @{ Text = 'Make a report'; Primary = $true; Action = { Select-Tab 'help'; New-HelpReport } })
+    Show-Sheet 'The game stopped unexpectedly' 'Would you like to report it? This makes a zip file with the logs and opens a page on GitHub with the details filled in. Nothing is sent until you send it there.' @(
+        @{ Text = 'Not now' }, @{ Text = 'Report a bug'; Primary = $true; Action = { Select-Tab 'help'; New-HelpReport } })
 }
 
 # ---------------- the Help tab
 function Initialize-Help {
-    foreach ($h in @(@('Game folder', '', 'Open', { Start-Process explorer.exe -ArgumentList "`"$($script:P.Root)`"" }),
-            @('Your own voices', 'The recordings you made in the game', 'Open', { $v = Join-Path $script:P.Root 'voices'; if (-not (Test-Path -LiteralPath $v)) { Show-Sheet 'No recordings yet' 'Record your own in the game: Settings, Your own voices.' @(@{ Text = 'Close'; Primary = $true }) } else { Start-Process explorer.exe -ArgumentList "`"$v`"" } }),
+    foreach ($h in @(@('Game folder', '', 'Open', { Open-Folder $script:P.Root }),
+            @('Your own voices', 'The recordings you made in the game', 'Open', { $v = Join-Path $script:P.Root 'voices'; if (-not (Test-Path -LiteralPath $v)) { Show-Sheet 'No recordings yet' 'Record your own in the game: Settings, Your own voices.' @(@{ Text = 'Close'; Primary = $true }) } else { Open-Folder $v } }),
+            @('New version', "You have $script:AppVersion", 'Check', { $script:S.Asked = $true; Start-AskingVersion }),
+            @('Source code', 'On GitHub, licence GPL 3', 'Open', { Open-Page $script:Web }),
             @('Desktop shortcut', 'Opens this launcher', 'Make', { Add-Shortcut }),
             @('Remove the game', 'Keeps your voices and settings', 'Remove', { Show-Uninstall }))) {
         $b = New-Object Windows.Controls.Button
@@ -589,12 +591,36 @@ function Initialize-Help {
         [void]$U.HelpRight.Children.Add((New-Row $h[0] $h[1] $b))
     }
 }
+# The only two ways out of the launcher; the tests replace them.
+function Open-Page([string]$url) { Start-Process $url }
+function Open-Folder([string]$path, [switch]$Select) { Start-Process explorer.exe -ArgumentList $(if ($Select) { "/select,`"$path`"" } else { "`"$path`"" }) }
+
+function Start-AskingVersion { if (-not $script:S.Version) { $script:S.Version = Start-VersionCheck } }
+function Update-Version {
+    if (-not $script:S.Version) { return }
+    $r = Receive-VersionCheck $script:S.Version
+    if ($null -eq $r) { return }
+    $script:S.Version = $null
+    $asked = $script:S.Asked; $script:S.Asked = $false
+    Write-LLog "version check: answered $($r.Ok), newer '$($r.New)'"
+    if ($r.New) { $script:S.Newer = $r.New; $U.BtnNewer.Content = "Get version $($r.New)"; Show-When $U.BtnNewer $true }
+    if (-not $asked) { return }
+    if ($r.New) { Show-Newer }
+    elseif ($r.Ok) { Show-Sheet 'You have the newest version' "Version $script:AppVersion" @(@{ Text = 'Close'; Primary = $true }) }
+    else { Show-Sheet 'Could not check' 'GitHub did not answer, or nothing has been released there yet.' @(@{ Text = 'Close' }, @{ Text = 'Open the page'; Primary = $true; Action = { Open-Page "$script:Web/releases" } }) }
+}
+function Show-Newer {
+    Show-Sheet "Version $($script:S.Newer) is out" "You have $script:AppVersion. To play together, both of you need the same version.`r`n`r`nDownload the zip, close this launcher and the game, and extract it over your game folder. Your settings, your voices and the installed game stay." @(
+        @{ Text = 'Later' }, @{ Text = 'Open the download page'; Primary = $true; Action = { Open-Page "$script:Web/releases/latest" } })
+}
 function New-HelpReport {
     $zip = New-Report $script:P "$script:AppName $script:AppVersion"
     Write-LLog "report made: $zip"
-    $U.ReportDone.Text = "Saved in the folder reports: $([IO.Path]::GetFileName($zip))"
+    $name = [IO.Path]::GetFileName($zip)
+    $U.ReportDone.Text = "Saved: reports\$name. Drag it into the page that opened, then send it there."
     Show-When $U.ReportDone $true
-    if (-not $script:Testing) { Start-Process explorer.exe -ArgumentList "/select,`"$zip`"" }
+    Open-Folder $zip -Select
+    Open-Page (Get-IssueUrl $script:P "$script:AppName $script:AppVersion" $name)
 }
 function Add-Shortcut {
     Write-LLog "shortcut made: $(New-DesktopShortcut $script:P.Root $script:AppName ([Environment]::GetFolderPath('Desktop')))"
@@ -633,6 +659,7 @@ $U.BtnFailReport.Add_Click({ Invoke-Safe 'report' { Select-Tab 'help'; New-HelpR
 $U.BtnGoPlay.Add_Click({ Invoke-Safe 'go play' { Select-Tab 'play' } })
 $U.BtnPlay.Add_Click({ Invoke-Safe 'play' { Start-Play } })
 $U.BtnReport.Add_Click({ Invoke-Safe 'report' { New-HelpReport } })
+$U.BtnNewer.Add_Click({ Invoke-Safe 'newer' { Show-Newer } })
 $U.BtnShortcut.Add_Click({ Invoke-Safe 'shortcut' { Add-Shortcut } })
 $U.BtnCalibrate.Add_Click({ Invoke-Safe 'calibrate' { Start-Play 'calibration' } })
 $U.BtnDefaults.Add_Click({ Invoke-Safe 'defaults' { Reset-Settings } })
@@ -671,6 +698,8 @@ function Set-SnapshotState([string]$name) {
         'ready' { Set-PlayStatus 'Ready to fly' 'Alone, on one couch, on your network or online.' $true }
         'uninstall' { Show-Uninstall }
         'crash' { Show-CrashOffer }
+        'newer' { $script:S.Newer = '1.0'; $U.BtnNewer.Content = 'Get version 1.0'; Show-When $U.BtnNewer $true }
+        'newersheet' { $script:S.Newer = '1.0'; Show-Newer }
         '' { }
         default { throw "unknown state $name" }
     }
@@ -722,6 +751,7 @@ try {
                 Update-Job
                 Update-Game
                 Update-Helper
+                Update-Version
                 $script:Tick++
                 if ($script:Tick % 15 -eq 0 -and $U.PagePlay.IsVisible) { Update-Play }
             } })
@@ -768,6 +798,7 @@ try {
             $a.Handled = $true })
     Start-Bobbing
     $timer.Start()
+    Invoke-Safe 'version' { Start-AskingVersion }
     if ($env:AR_SMOKE) {   # test only: the window opens far off screen, checks the folder AR_SMOKE, and closes by itself
         $win.WindowStartupLocation = 'Manual'; $win.Left = -32000; $win.Top = -32000; $win.ShowInTaskbar = $false; $win.ShowActivated = $false
         if ($env:AR_SMOKE -ne 'controls') { Start-Check $env:AR_SMOKE }
