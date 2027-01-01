@@ -3,7 +3,7 @@
 # handling there follows ps2-native-recomp (MIT). See NOTICES.md.
 
 $script:AppName = 'Air Rally for two'
-$script:AppVersion = '0.9.1'
+$script:AppVersion = '1.0'
 $script:Web = 'https://github.com/CorrieDivitt/Air-Rally-2P'
 $script:LatestUrl = 'https://api.github.com/repos/CorrieDivitt/Air-Rally-2P/releases/latest'
 $script:LogFile = ''

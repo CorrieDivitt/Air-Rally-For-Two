@@ -1,10 +1,26 @@
-# Air Rally for two (working title)
+# Air Rally for two
 
-A two-player rhythm rally for one PC. The program is our own code and contains nothing from any game. The pictures,
+A two-player rhythm rally for one PC, a LAN or online, or alone against the computer. The program is our own code and contains nothing from any game. The pictures,
 music, sounds and song timing are read from **your own** disc of Rhythm Heaven Fever (USA), on your own PC, into the
 folder `build/`. Nothing from the disc is part of this repository, and nothing in `build/` may be shared.
 
-## Set up and play
+This is an unofficial hobby project. It is not made, endorsed or supported by Nintendo.
+
+## Download and play
+
+Needs a Windows 10 or 11 PC (64 bit) and **your own disc image of Rhythm Heaven Fever, USA version** (ISO, RVZ or WBFS). The game does
+not come with one, and please do not ask for one here.
+
+1. Download `Air Rally.zip` from the [newest release](https://github.com/CorrieDivitt/Air-Rally-2P/releases/latest) and choose "Extract All".
+2. Start `Start Air Rally` in the folder. The program has no paid signature, so Windows may warn that it does not know it.
+3. Drop your disc image onto the window and press Install. That is needed once and takes about a minute. Then press Play.
+
+To play together, both players need the same version. Something wrong? Help, "Report a bug" in the launcher.
+
+**Experimental in this version:** Online Play, and the modes Two Shuttles and Copycat. They work in our tests, but expect rough edges, and
+they may still change.
+
+## Build it yourself
 
 Needs Windows, Python 3.8 or newer, and Visual Studio with C++ and CMake.
 
@@ -17,14 +33,14 @@ powershell -ExecutionPolicy Bypass -File tools\play.ps1
 The disc reader (nodtool) is downloaded and checked on first use, or pass `--nodtool` with one you have. The build
 downloads SDL 3.4.10, or pass `-SdlSource` with a folder that holds its sources.
 
-## Give it to a friend
+## Pack a release
 
 ```powershell
 python packaging\pack.py --nodtool "path\to\nodtool-windows-x86_64.exe"     # Pillow draws the icon
 ```
 
 This makes `build\release\Air Rally.zip` (about 100 MB) from the built game: unzip, start `Start Air Rally.cmd`, choose the disc image. Python, nodtool and ffmpeg are
-inside, and nothing from a disc is: every file that goes in is named in the script. The friend needs their own disc image. Pass on only
+inside, and nothing from a disc is: every file that goes in is named in the script. Every player needs their own disc image. Pass on only
 the zip, never a folder that has been played from, because that one holds `import`. This version (`src/setup.*`, `FOR_FRIENDS`) has no
 test options in its menus and plays with the normal one.
 
@@ -38,7 +54,7 @@ test options in its menus and plays with the normal one.
 - **Couch Play:** two people at this PC. "Controls" in Settings gives each player the keyboard or one of the connected gamepads; "Auto" shares them out.
 - **LAN Play:** one PC hosts, the other joins, and both are in the same lobby as in Online Play. Each needs its own import of the
   same disc edition. Nothing to type in; `--net-peer <address>` helps if the two do not find each other. UDP port 47810.
-- **Online Play:** straight from PC to PC, without a server of ours. The host gets a code of 12 letters and digits, the friend types it in.
+- **Online Play (experimental):** straight from PC to PC, without a server of ours. The host gets a code of 12 letters and digits, the friend types it in.
   While hosting, the game asks the home router (UPnP) to let the other player in through UDP port 47810, and closes it again afterwards.
   If the router does not do that, the friend gets a code to send back, and with both codes the two routers let each other in. That fails
   only if one router is "strict" and the other has no open port: then let the other one host, or forward UDP port 47810 by hand.
@@ -81,7 +97,7 @@ test options in its menus and plays with the normal one.
   always plays to the end; whoever missed less wins. Too early or too late counts as a miss. Whoever misses serves next.
 - **Challenge:** competitive, but the song goes round and round. Whoever reaches the number of misses set (1 to 15) is out.
   A counter shows the current rally (hits in a row by both players) and all hits together; the result shows the best rally.
-- **Copycat:** take turns flying both planes. In your turn you play the whole rally so far from memory, each plane's shots in order, and
+- **Copycat (experimental):** take turns flying both planes. In your turn you play the whole rally so far from memory, each plane's shots in order, and
   then add one of your own. The shuttle is caught, there is a pause of about 16 beats that ends with "1 2 3 4", and your rival plays the same rally from the same plane and adds
   one. Presses of whoever has not got the turn do nothing. A frame around the screen shows whose turn it is: green for you, grey for
   the other one; in Couch Play red for player 1, blue for player 2. Each shot is named as it is played (FAST or SLOW); the list as a
@@ -91,7 +107,7 @@ test options in its menus and plays with the normal one.
   Against the computer, it adds shots at random and first forgets by level: Easy at a list of about 4 to 6, Medium 7 to 10, Hard 11 to 15,
   Master 18 to 24, Never Misses never. It gets the next try right, and forgets again when the list has grown a little. It does not miss timing in this mode. There is no sabotage here.
 
-### Two shuttles
+### Two Shuttles (experimental)
 
 Over a network it goes at normal speed: each PC judges its own player, the host alone decides the serves and when the second shuttle joins.
 
@@ -121,8 +137,8 @@ Options for every mode (over LAN the host's count, but each PC has its own metro
 
 | | Keys, left set | Keys, right set | Gamepad |
 | --- | --- | --- | --- |
-| A | Z or Space | , or number pad 1 | bottom button |
-| B | X | . or number pad 2 | right or left button |
+| A | Z or Space | , or number pad 1 | bottom or left button |
+| B | X | . or number pad 2 | right or top button |
 
 With one person at a PC, every control is theirs. Esc, or Start on a gamepad, returns to the menu; F11 is full screen.
 
