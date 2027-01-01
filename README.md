@@ -11,7 +11,7 @@ This is an unofficial hobby project. It is not made, endorsed or supported by Ni
 Needs a Windows 10 or 11 PC (64 bit) and **your own disc image of Rhythm Heaven Fever, USA version** (ISO, RVZ or WBFS). The game does
 not come with one, and please do not ask for one here.
 
-1. Download `Air Rally.zip` from the [newest release](https://github.com/CorrieDivitt/Air-Rally-2P/releases/latest) and choose "Extract All".
+1. Download the `Air-Rally` zip file from the [newest release](https://github.com/CorrieDivitt/Air-Rally-2P/releases/latest) and choose "Extract All".
 2. Start `Start Air Rally` in the folder. The program has no paid signature, so Windows may warn that it does not know it.
 3. Drop your disc image onto the window and press Install. That is needed once and takes about a minute. Then press Play.
 
