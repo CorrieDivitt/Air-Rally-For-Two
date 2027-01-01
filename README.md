@@ -1,6 +1,6 @@
 # Air Rally for two
 
-A two-player rhythm rally for one PC, a LAN or online, or alone against the computer. The program is our own code and contains nothing from any game. The pictures,
+Play Air Rally with a friend on the couch, over LAN or online, or alone against the computer if you have no friends! The program is our own code and contains nothing from any game. The pictures,
 music, sounds and song timing are read from **your own** disc of Rhythm Heaven Fever (USA), on your own PC, into the
 folder `build/`. Nothing from the disc is part of this repository, and nothing in `build/` may be shared.
 
