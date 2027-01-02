@@ -73,8 +73,7 @@ test options in its menus and plays with the normal one.
   LAN; COMPUTER PLAYS THIS SIDE is for testing alone with two PCs.
 - **Your own voices** (in Settings): for Baxter and for Forthington, record a shout for the fast shots, your own "bum bum bum" for the slow shots (both in
   Competitive, Challenge and Copycat) and a scream for the misses, which is added to the miss sound. RECORD counts you in; for the slow
-  shot it first plays the beat, so speak the three syllables with the dots. About 0.7, 1.2 and 2 seconds at most; silence at the
-  start is cut off and the loudness evened out. The microphone is open only while you record (or for voice chat). The clips are
+  shot it first plays the beat. The microphone is open only while you record (or for voice chat). The clips are
   kept in `voices` beside the game. A missing clip means the original sound; USE MY VOICES off brings back all of them. They
   play for both planes, whoever flies them, also the computer. Over LAN and online each player's shots have that player's recordings
   for the plane, and all of them are sent,
@@ -98,14 +97,7 @@ test options in its menus and plays with the normal one.
 - **Challenge:** competitive, but the song goes round and round. Whoever reaches the number of misses set (1 to 15) is out.
   A counter shows the current rally (hits in a row by both players) and all hits together; the result shows the best rally.
 - **Copycat (experimental):** take turns flying both planes. In your turn you play the whole rally so far from memory, each plane's shots in order, and
-  then add one of your own. The shuttle is caught, there is a pause of about 16 beats that ends with "1 2 3 4", and your rival plays the same rally from the same plane and adds
-  one. Presses of whoever has not got the turn do nothing. A frame around the screen shows whose turn it is: green for you, grey for
-  the other one; in Couch Play red for player 1, blue for player 2. Each shot is named as it is played (FAST or SLOW); the list as a
-  whole is never shown. A wrong button on a repeat counts as a miss there and then (the game says which was right), like a shuttle missed.
-  The first shot of a turn is always on a bar line, so the count starts on one too. After a pause of about 8 beats the same player tries the same list again from its start; the list is never lost. Whoever reaches the number of
-  misses set under ENDS AFTER is out (3 in a new copy). The song goes round and round at its normal speed.
-  Against the computer, it adds shots at random and first forgets by level: Easy at a list of about 4 to 6, Medium 7 to 10, Hard 11 to 15,
-  Master 18 to 24, Never Misses never. It gets the next try right, and forgets again when the list has grown a little. It does not miss timing in this mode. There is no sabotage here.
+  then add one of your own.
 
 ### Two Shuttles (experimental)
 
@@ -115,8 +107,7 @@ A red and a blue shuttle, with Competitive's shots and timing windows.
 Red starts alone; after 8 good hits in a row blue joins so that the two cross. A press answers the shuttle that is due. When both are
 due on one beat (DOUBLE!) one press returns both, one fast and one slow: A makes red the fast one, B blue. A miss removes that shuttle;
 it comes back after 8 more good hits, and if none is left the player who missed serves. Fewest misses in one song wins. The speed is one
-of its own, 50% (the start) to 100%. There is no sabotage, punishing, copycat or own voices here. With the mode not chosen, nothing changes.
-The import makes the music for the slower speeds; one from before that has it lower in pitch. Rules: `src/twin.*`, tests: `test_twin.exe build\import`.
+of its own, 50% (the start) to 100%. 
 
 Options for every mode (over LAN the host's count, but each PC has its own metronome):
 
